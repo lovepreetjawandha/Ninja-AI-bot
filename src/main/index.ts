@@ -99,12 +99,15 @@ function broadcast(channel: string, payload: unknown): void {
 
 function createOverlayWindow(): BrowserWindow {
   if (overlayWin && !overlayWin.isDestroyed()) {
+    if (overlayWin.isMinimized()) overlayWin.restore();
+    overlayWin.show();
+    overlayWin.focus();
     return overlayWin;
   }
 
   const display = screen.getPrimaryDisplay();
-  const width = 560;
-  const height = 650;
+  const width = Math.min(560, Math.max(380, display.workArea.width - 48));
+  const height = Math.min(650, Math.max(480, display.workArea.height - 48));
   const x = Math.round(display.workArea.x + display.workArea.width - width - 24);
   const y = Math.round(display.workArea.y + 24);
   const winSettings = storeManager.getState().settings.window;
@@ -146,11 +149,13 @@ function createOverlayWindow(): BrowserWindow {
   overlayWin.once('ready-to-show', () => {
     logger.info('Window', 'Overlay ready-to-show triggered, showing window');
     overlayWin?.show();
+    overlayWin?.focus();
   });
   setTimeout(() => {
     if (overlayWin && !overlayWin.isDestroyed() && !overlayWin.isVisible()) {
       logger.info('Window', 'Fallback: showing overlay window');
       overlayWin.show();
+      overlayWin.focus();
     }
   }, 1000);
 
@@ -163,21 +168,26 @@ function createOverlayWindow(): BrowserWindow {
 
 function createDashboardWindow(): BrowserWindow {
   if (dashboardWin && !dashboardWin.isDestroyed()) {
+    if (dashboardWin.isMinimized()) dashboardWin.restore();
     dashboardWin.show();
     dashboardWin.focus();
     return dashboardWin;
   }
 
+  const display = screen.getPrimaryDisplay();
+  const width = Math.min(1140, Math.max(880, display.workArea.width - 60));
+  const height = Math.min(740, Math.max(540, display.workArea.height - 60));
+
   const winSettings = storeManager.getState().settings.window;
   dashboardWin = new BrowserWindow({
-    width: 1140,
-    height: 780,
+    width,
+    height,
     minWidth: 880,
-    minHeight: 600,
+    minHeight: 540,
+    center: true,
     backgroundColor: '#111214',
     autoHideMenuBar: true,
     show: false,
-    skipTaskbar: winSettings.hideFromTaskbar,
     title: 'Ninja AI — Workspace',
     webPreferences: {
       preload: getPreloadPath(),
@@ -1059,13 +1069,16 @@ if (!gotLock) {
   app.exit(0);
 } else {
   app.on('second-instance', () => {
+    logger.info('App', 'Second instance launch detected, bringing windows to foreground');
     if (dashboardWin && !dashboardWin.isDestroyed()) {
+      if (dashboardWin.isMinimized()) dashboardWin.restore();
       dashboardWin.show();
       dashboardWin.focus();
     } else {
       createDashboardWindow();
     }
     if (overlayWin && !overlayWin.isDestroyed()) {
+      if (overlayWin.isMinimized()) overlayWin.restore();
       overlayWin.show();
       overlayWin.focus();
     } else {

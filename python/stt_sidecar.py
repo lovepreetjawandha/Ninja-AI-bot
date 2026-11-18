@@ -12,6 +12,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import platform
@@ -19,6 +20,8 @@ import queue
 import sys
 import threading
 import time
+import urllib.request
+import wave
 from typing import Any, Optional
 
 import numpy as np
@@ -266,6 +269,57 @@ def list_audio_devices(backend: str) -> list[dict[str, Any]]:
     return devices
 
 
+def transcribe_with_groq(
+    audio_np: np.ndarray,
+    api_key: str,
+    language: Optional[str] = None,
+    base_url: Optional[str] = None,
+) -> str:
+    """Transcribe a 16kHz float32 audio segment via Groq Cloud Whisper API (whisper-large-v3-turbo)."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(TARGET_SAMPLE_RATE)
+        int16_samples = (np.clip(audio_np, -1.0, 1.0) * 32767).astype(np.int16)
+        wf.writeframes(int16_samples.tobytes())
+    wav_bytes = buf.getvalue()
+
+    boundary = f"----NinjaAIBoundary{int(time.time() * 1000)}"
+    parts = [
+        b"--" + boundary.encode() + b"\r\n"
+        b'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+        b"Content-Type: audio/wav\r\n\r\n" + wav_bytes + b"\r\n",
+        b"--" + boundary.encode() + b"\r\n"
+        b'Content-Disposition: form-data; name="model"\r\n\r\n'
+        b"whisper-large-v3-turbo\r\n",
+    ]
+    if language and language != "auto":
+        parts.append(
+            b"--" + boundary.encode() + b"\r\n"
+            b'Content-Disposition: form-data; name="language"\r\n\r\n' + language.encode() + b"\r\n"
+        )
+    parts.append(b"--" + boundary.encode() + b"--\r\n")
+    body = b"".join(parts)
+
+    url = "https://api.groq.com/openai/v1/audio/transcriptions"
+    if base_url and "groq.com" in base_url:
+        url = base_url.rstrip("/") + "/audio/transcriptions"
+
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "NinjaAI/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        return str(data.get("text", "")).strip()
+
+
 def run_check() -> dict[str, Any]:
     backend = detect_audio_backend()
     fw_ok = detect_faster_whisper()
@@ -302,6 +356,8 @@ class LiveCaptureRunner:
         self._channel_enabled: dict[str, bool] = {"mic": True, "system": True}
         self._whisper_model: Any = None
         self._loaded_model_name: Optional[str] = None
+        self._cloud_api_key: Optional[str] = None
+        self._cloud_base_url: Optional[str] = None
 
     def update_channels(self, capture_mic: bool, capture_system: bool) -> None:
         self._channel_enabled["mic"] = capture_mic
@@ -331,17 +387,7 @@ class LiveCaptureRunner:
             emit_event(
                 {
                     "type": "error",
-                    "message": "No Windows loopback audio library found. Run: pip install PyAudioWPatch faster-whisper",
-                }
-            )
-            emit_event({"type": "status", "state": "stopped"})
-            return
-
-        if not detect_faster_whisper():
-            emit_event(
-                {
-                    "type": "error",
-                    "message": "faster-whisper is not installed. Run: pip install faster-whisper PyAudioWPatch",
+                    "message": "No Windows loopback audio library found. Run: pip install PyAudioWPatch",
                 }
             )
             emit_event({"type": "status", "state": "stopped"})
@@ -357,14 +403,30 @@ class LiveCaptureRunner:
         self._channel_enabled["mic"] = bool(config.get("captureMic", True))
         self._channel_enabled["system"] = bool(config.get("captureSystem", True))
 
-        emit_event({"type": "status", "state": "loading", "detail": f"Loading Whisper model {model_name} (cache: {cache_dir})..."})
+        cloud_api_key = str(config.get("cloudApiKey") or os.environ.get("GROQ_API_KEY") or "").strip() or None
+        self._cloud_api_key = cloud_api_key
+        self._cloud_base_url = str(config.get("cloudBaseUrl") or "").strip() or None
 
-        try:
-            self._ensure_model(model_name, cache_dir)
-        except Exception as exc:
-            emit_event({"type": "error", "message": f"Failed to load faster-whisper ({model_name}): {exc}"})
-            emit_event({"type": "status", "state": "stopped"})
-            return
+        if cloud_api_key:
+            emit_event({"type": "status", "state": "loading", "detail": "Starting dual-channel capture with Groq Whisper Cloud (Ultra Fast)..."})
+        else:
+            if not detect_faster_whisper():
+                emit_event(
+                    {
+                        "type": "error",
+                        "message": "faster-whisper is not installed. Set Groq Cloud API key for ultra-fast cloud Whisper.",
+                    }
+                )
+                emit_event({"type": "status", "state": "stopped"})
+                return
+
+            emit_event({"type": "status", "state": "loading", "detail": f"Loading Whisper model {model_name} (cache: {cache_dir})..."})
+            try:
+                self._ensure_model(model_name, cache_dir)
+            except Exception as exc:
+                emit_event({"type": "error", "message": f"Failed to load faster-whisper ({model_name}): {exc}"})
+                emit_event({"type": "status", "state": "stopped"})
+                return
 
         worker = threading.Thread(
             target=self._transcribe_loop,
@@ -396,8 +458,9 @@ class LiveCaptureRunner:
                 }
             )
 
-        emit_event({"type": "ready", "backend": backend, "model": model_name})
-        emit_event({"type": "status", "state": "listening", "detail": f"Listening ({model_name})"})
+        active_model = "whisper-large-v3-turbo (Groq Cloud)" if cloud_api_key else model_name
+        emit_event({"type": "ready", "backend": backend, "model": active_model})
+        emit_event({"type": "status", "state": "listening", "detail": f"Listening ({active_model})"})
 
     def start_audio_test(self, config: dict[str, Any]) -> None:
         self.stop()
@@ -595,30 +658,50 @@ class LiveCaptureRunner:
             except queue.Empty:
                 continue
 
-            if self._whisper_model is None:
-                continue
-
-            try:
-                segments, _ = self._whisper_model.transcribe(
-                    audio,
-                    language=lang_arg,
-                    beam_size=1,
-                    vad_filter=True,
-                    condition_on_previous_text=False,
-                )
-                text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
-                if text:
-                    emit_event(
-                        {
-                            "type": "transcript",
-                            "channel": channel,
-                            "text": text,
-                            "timestampMs": int(time.time() * 1000),
-                            "isFinal": True,
-                        }
+            if self._cloud_api_key:
+                try:
+                    text = transcribe_with_groq(
+                        audio,
+                        api_key=self._cloud_api_key,
+                        language=lang_arg,
+                        base_url=self._cloud_base_url,
                     )
-            except Exception as exc:
-                emit_event({"type": "error", "message": f"Transcription error: {exc}"})
+                    if text:
+                        emit_event(
+                            {
+                                "type": "transcript",
+                                "channel": channel,
+                                "text": text,
+                                "timestampMs": int(time.time() * 1000),
+                                "isFinal": True,
+                            }
+                        )
+                except Exception as exc:
+                    emit_event({"type": "error", "message": f"Groq Whisper transcription error: {exc}"})
+            else:
+                if self._whisper_model is None:
+                    continue
+                try:
+                    segments, _ = self._whisper_model.transcribe(
+                        audio,
+                        language=lang_arg,
+                        beam_size=1,
+                        vad_filter=True,
+                        condition_on_previous_text=False,
+                    )
+                    text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+                    if text:
+                        emit_event(
+                            {
+                                "type": "transcript",
+                                "channel": channel,
+                                "text": text,
+                                "timestampMs": int(time.time() * 1000),
+                                "isFinal": True,
+                            }
+                        )
+                except Exception as exc:
+                    emit_event({"type": "error", "message": f"Transcription error: {exc}"})
 
 
 def run_sidecar_loop() -> None:

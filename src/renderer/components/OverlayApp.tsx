@@ -377,29 +377,10 @@ export const OverlayApp: React.FC = () => {
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
-            title="Start or stop local Whisper audio transcription"
+            title="Start or stop dual-channel audio transcription (System + Mic)"
           >
             {isListening ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
             <span>{sttState === 'loading' ? 'Loading' : isListening ? 'Live' : 'Audio'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              void window.ninjaApi.window.setMousePassthrough(!(winSettings?.mousePassthrough ?? false))
-            }
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-              winSettings?.mousePassthrough
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
-            }`}
-            title={
-              winSettings?.mousePassthrough
-                ? 'Click-through active (clicks pass through overlay). Click to turn off.'
-                : 'Enable click-through (clicks pass through overlay; hover header to interact)'
-            }
-          >
-            <MousePointerClick className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
 
           <button

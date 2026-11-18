@@ -140,9 +140,7 @@ function createOverlayWindow(): BrowserWindow {
   if (winSettings.alwaysOnTop) {
     overlayWin.setAlwaysOnTop(true, 'floating');
   }
-  if (winSettings.mousePassthrough) {
-    overlayWin.setIgnoreMouseEvents(true, { forward: true });
-  }
+  overlayWin.setIgnoreMouseEvents(false);
 
   loadWindowRoute(overlayWin, 'overlay');
 
@@ -498,7 +496,11 @@ function registerGlobalShortcuts(): void {
     if (sidecar.isRunning()) {
       sidecar.stop();
     } else {
-      sidecar.start(storeManager.getState().settings.stt);
+      const state = storeManager.getState();
+      sidecar.start(state.settings.stt, {
+        cloudApiKey: state.settings.ollama.cloudApiKey,
+        cloudBaseUrl: state.settings.ollama.cloudBaseUrl,
+      });
     }
   });
 
@@ -949,7 +951,11 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('stt:start', () => {
-    sidecar.start(storeManager.getState().settings.stt);
+    const state = storeManager.getState();
+    sidecar.start(state.settings.stt, {
+      cloudApiKey: state.settings.ollama.cloudApiKey,
+      cloudBaseUrl: state.settings.ollama.cloudBaseUrl,
+    });
   });
 
   ipcMain.handle('stt:start-test', () => {

@@ -197,6 +197,8 @@ export type SidecarCommand =
       systemDeviceId: string | null;
       vadThreshold: number;
       cacheDir?: string;
+      cloudApiKey?: string;
+      cloudBaseUrl?: string;
     }
   | {
       type: 'test_audio';

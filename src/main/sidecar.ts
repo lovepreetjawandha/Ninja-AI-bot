@@ -212,7 +212,7 @@ export class SttSidecarManager {
     this.proc.stdin.write(formatSidecarCommand(command));
   }
 
-  start(settings: SttSettings): void {
+  start(settings: SttSettings, cloud?: { cloudApiKey?: string; cloudBaseUrl?: string }): void {
     this.ensureProcess(settings.pythonPath);
     this.sendCommand({
       type: 'start',
@@ -224,6 +224,8 @@ export class SttSidecarManager {
       systemDeviceId: settings.systemDeviceId,
       vadThreshold: settings.vadThreshold,
       cacheDir: this.storagePaths.whisperCacheDir,
+      cloudApiKey: cloud?.cloudApiKey,
+      cloudBaseUrl: cloud?.cloudBaseUrl,
     });
   }
 

@@ -1,0 +1,1051 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
+import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
+import { sanitizeSettingsForExport } from '../shared/diagnostics';
+import { listOllamaModels, streamOllamaChat } from '../shared/ollama';
+import { buildChatMessages, buildSessionReportMessages } from '../shared/promptBuilder';
+import { DEFAULT_SHORTCUTS, isValidAccelerator } from '../shared/shortcuts';
+import {
+  createId,
+  createSession,
+  exportSessionMarkdown,
+  upsertDocument,
+} from '../shared/storage';
+import type {
+  AppSettings,
+  ContextDocKind,
+  OllamaSettings,
+  OllamaStreamEvent,
+  PersistedStore,
+  QATurn,
+  SessionReport,
+  ShortcutAction,
+  StoragePathsInfo,
+  TranscriptEntry,
+} from '../shared/types';
+import { DiagnosticLogger } from './logger';
+import { resolveStoragePaths } from './paths';
+import { capturePrimaryDisplayPng, cropDataUrl, type CropRect } from './screenshot';
+import { SttSidecarManager } from './sidecar';
+import { LocalStoreManager } from './store';
+
+// Resolve all app storage onto D:\Ninja AI\data (or NINJA_DATA_DIR) BEFORE app ready
+const appRoot = app.isPackaged ? path.dirname(process.execPath) : process.cwd();
+const storagePaths: StoragePathsInfo = resolveStoragePaths(appRoot);
+const electronUserDataDir = path.join(storagePaths.dataDir, 'electron-userdata');
+fs.mkdirSync(electronUserDataDir, { recursive: true });
+app.setPath('userData', electronUserDataDir);
+
+const logger = new DiagnosticLogger(storagePaths.logsDir);
+
+const DEV_SERVER_URL = process.env.NINJA_DEV_URL ?? (app.isPackaged ? '' : 'http://127.0.0.1:5179');
+const isDev =
+  Boolean(DEV_SERVER_URL) && !fs.existsSync(path.join(app.getAppPath(), 'dist', 'renderer', 'index.html'));
+
+let overlayWin: BrowserWindow | null = null;
+let dashboardWin: BrowserWindow | null = null;
+let snipWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
+
+let pendingSnipBackground: string | null = null;
+let savedExpandedBounds: Electron.Rectangle | null = null;
+let isOverlayMinimized = false;
+let lastAutoAnswerAt = 0;
+
+const activeStreams = new Map<string, AbortController>();
+let storeManager: LocalStoreManager;
+const sidecar = new SttSidecarManager(storagePaths, logger);
+
+function getPreloadPath(): string {
+  return path.join(__dirname, '..', 'preload', 'index.cjs');
+}
+
+function loadWindowRoute(win: BrowserWindow, route: 'overlay' | 'dashboard' | 'snip'): void {
+  if (isDev && DEV_SERVER_URL) {
+    win.loadURL(`${DEV_SERVER_URL}/?window=${route}`);
+  } else {
+    const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+    win.loadFile(htmlPath, { query: { window: route } });
+  }
+}
+
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of [overlayWin, dashboardWin]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+function createOverlayWindow(): BrowserWindow {
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    return overlayWin;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const width = 560;
+  const height = 650;
+  const x = Math.round(display.workArea.x + display.workArea.width - width - 24);
+  const y = Math.round(display.workArea.y + 24);
+  const winSettings = storeManager.getState().settings.window;
+
+  overlayWin = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 320,
+    minHeight: 48,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: winSettings.alwaysOnTop,
+    skipTaskbar: winSettings.hideFromTaskbar,
+    resizable: true,
+    hasShadow: true,
+    title: 'Ninja AI Overlay',
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  overlayWin.setOpacity(Math.max(0.35, Math.min(1, winSettings.opacity)));
+  overlayWin.setContentProtection(winSettings.contentProtection);
+  if (winSettings.alwaysOnTop) {
+    overlayWin.setAlwaysOnTop(true, 'floating');
+  }
+  if (winSettings.mousePassthrough) {
+    overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  }
+
+  loadWindowRoute(overlayWin, 'overlay');
+
+  overlayWin.on('closed', () => {
+    overlayWin = null;
+  });
+
+  return overlayWin;
+}
+
+function createDashboardWindow(): BrowserWindow {
+  if (dashboardWin && !dashboardWin.isDestroyed()) {
+    dashboardWin.show();
+    dashboardWin.focus();
+    return dashboardWin;
+  }
+
+  const winSettings = storeManager.getState().settings.window;
+  dashboardWin = new BrowserWindow({
+    width: 1140,
+    height: 780,
+    minWidth: 880,
+    minHeight: 600,
+    backgroundColor: '#111214',
+    autoHideMenuBar: true,
+    skipTaskbar: winSettings.hideFromTaskbar,
+    title: 'Ninja AI — Workspace',
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  dashboardWin.setContentProtection(winSettings.hideDashboardFromScreenCapture);
+  loadWindowRoute(dashboardWin, 'dashboard');
+
+  dashboardWin.on('closed', () => {
+    dashboardWin = null;
+  });
+
+  return dashboardWin;
+}
+
+async function openRegionSnip(): Promise<void> {
+  if (snipWin && !snipWin.isDestroyed()) {
+    snipWin.focus();
+    return;
+  }
+
+  const wasOverlayVisible = Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
+  if (wasOverlayVisible && overlayWin) {
+    overlayWin.hide();
+    await new Promise((r) => setTimeout(r, 120));
+  }
+
+  try {
+    const capture = await capturePrimaryDisplayPng();
+    pendingSnipBackground = capture.dataUrl;
+  } catch (err) {
+    logger.error('ScreenCapture', `Failed to capture primary display: ${String(err)}`);
+    if (wasOverlayVisible && overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.show();
+    }
+    throw err;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  snipWin = new BrowserWindow({
+    x: display.bounds.x,
+    y: display.bounds.y,
+    width: display.bounds.width,
+    height: display.bounds.height,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    fullscreenable: false,
+    title: 'Select Region',
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  snipWin.setAlwaysOnTop(true, 'screen-saver');
+  loadWindowRoute(snipWin, 'snip');
+
+  snipWin.on('closed', () => {
+    snipWin = null;
+    if (wasOverlayVisible && overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.show();
+    }
+  });
+}
+
+function toggleOverlayVisibility(): void {
+  if (!overlayWin || overlayWin.isDestroyed()) {
+    createOverlayWindow();
+    return;
+  }
+  if (overlayWin.isVisible()) {
+    overlayWin.hide();
+  } else {
+    overlayWin.show();
+    overlayWin.focus();
+  }
+}
+
+function setOverlayMinimizedState(minimized: boolean): void {
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  if (minimized === isOverlayMinimized) return;
+
+  if (minimized) {
+    savedExpandedBounds = overlayWin.getBounds();
+    isOverlayMinimized = true;
+    overlayWin.setBounds({
+      x: savedExpandedBounds.x + Math.max(0, savedExpandedBounds.width - 360),
+      y: savedExpandedBounds.y,
+      width: 360,
+      height: 52,
+    });
+  } else {
+    isOverlayMinimized = false;
+    const current = overlayWin.getBounds();
+    const targetW = savedExpandedBounds?.width ?? 560;
+    const targetH = savedExpandedBounds?.height ?? 650;
+    overlayWin.setBounds({
+      x: Math.max(0, current.x - Math.max(0, targetW - current.width)),
+      y: current.y,
+      width: targetW,
+      height: targetH,
+    });
+  }
+  overlayWin.webContents.send('window:command', minimized ? 'minimized' : 'restored');
+}
+
+function nudgeOverlay(dx: number, dy: number): void {
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  const b = overlayWin.getBounds();
+  overlayWin.setPosition(b.x + dx, b.y + dy);
+}
+
+function executeOllamaAsk(payload: {
+  sessionId: string;
+  question: string;
+  screenshotDataUrl?: string;
+  useVisionModel?: boolean;
+  autoTriggered?: boolean;
+}): { requestId: string; turn: QATurn } {
+  const state = storeManager.getState();
+  const session = state.sessions.find((s) => s.id === payload.sessionId) ?? state.sessions[0];
+  const ollamaSettings = state.settings.ollama;
+  const model =
+    payload.screenshotDataUrl || payload.useVisionModel
+      ? ollamaSettings.visionModel || ollamaSettings.chatModel
+      : ollamaSettings.chatModel;
+
+  const requestId = createId('req');
+  const turn: QATurn = {
+    id: requestId,
+    question: payload.question.trim(),
+    answer: '',
+    thinking: '',
+    model,
+    mode: ollamaSettings.mode,
+    screenshotDataUrl: payload.screenshotDataUrl,
+    createdAt: Date.now(),
+    status: 'streaming',
+    autoTriggered: payload.autoTriggered,
+  };
+
+  storeManager.update((cur) => ({
+    ...cur,
+    sessions: cur.sessions.map((s) =>
+      s.id === session.id ? { ...s, updatedAt: Date.now(), turns: [...s.turns, turn] } : s,
+    ),
+  }));
+
+  const messages = buildChatMessages({
+    systemPrompt: ollamaSettings.systemPrompt,
+    responseLanguage: ollamaSettings.responseLanguage,
+    documents: state.documents,
+    transcripts: session.transcripts,
+    question: payload.question,
+    screenshotDataUrl: payload.screenshotDataUrl,
+    previousTurns: session.turns,
+    chatMode: state.settings.session.chatMode,
+  });
+
+  const controller = new AbortController();
+  activeStreams.set(requestId, controller);
+
+  logger.info(
+    'Ollama',
+    `Starting stream ${requestId} (${ollamaSettings.mode}/${model}, auto=${Boolean(payload.autoTriggered)})`,
+  );
+
+  void streamOllamaChat({
+    settings: ollamaSettings,
+    model,
+    messages,
+    signal: controller.signal,
+    onMalformedLine: (line) => {
+      logger.warn('OllamaStream', `Malformed NDJSON line ignored: ${line.slice(0, 160)}`);
+    },
+    onDelta: ({ content, thinking }) => {
+      const event: OllamaStreamEvent = {
+        type: 'chunk',
+        requestId,
+        contentDelta: content,
+        thinkingDelta: thinking,
+      };
+      broadcast('ollama:stream', event);
+    },
+  })
+    .then((res) => {
+      activeStreams.delete(requestId);
+      storeManager.update((cur) => ({
+        ...cur,
+        sessions: cur.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                updatedAt: Date.now(),
+                turns: s.turns.map((t) =>
+                  t.id === requestId
+                    ? {
+                        ...t,
+                        answer: res.content,
+                        thinking: res.thinking || undefined,
+                        durationMs: res.durationMs,
+                        status: 'done',
+                      }
+                    : t,
+                ),
+              }
+            : s,
+        ),
+      }));
+      broadcast('ollama:stream', {
+        type: 'done',
+        requestId,
+        durationMs: res.durationMs,
+      } satisfies OllamaStreamEvent);
+      logger.info('Ollama', `Completed stream ${requestId} in ${res.durationMs}ms`);
+    })
+    .catch((err) => {
+      activeStreams.delete(requestId);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const errMessage = isAbort
+        ? 'Generation stopped.'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+
+      logger.error('Ollama', `Stream ${requestId} ${isAbort ? 'aborted' : 'failed'}: ${errMessage}`);
+      storeManager.update((cur) => ({
+        ...cur,
+        sessions: cur.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                updatedAt: Date.now(),
+                turns: s.turns.map((t) =>
+                  t.id === requestId
+                    ? {
+                        ...t,
+                        status: isAbort ? 'aborted' : 'error',
+                        errorMessage: isAbort ? undefined : errMessage,
+                      }
+                    : t,
+                ),
+              }
+            : s,
+        ),
+      }));
+      broadcast('ollama:stream', {
+        type: 'error',
+        requestId,
+        error: errMessage,
+      } satisfies OllamaStreamEvent);
+    });
+
+  return { requestId, turn };
+}
+
+function registerGlobalShortcuts(): void {
+  globalShortcut.unregisterAll();
+  const shortcuts = storeManager.getState().settings.shortcuts;
+
+  const tryRegister = (accelerator: string, label: string, handler: () => void) => {
+    if (!isValidAccelerator(accelerator)) return;
+    try {
+      const ok = globalShortcut.register(accelerator, handler);
+      if (!ok) {
+        logger.warn('Shortcuts', `Could not bind "${accelerator}" for ${label} (in use by another app)`);
+      }
+    } catch (err) {
+      logger.warn('Shortcuts', `Failed registering "${accelerator}" for ${label}: ${String(err)}`);
+    }
+  };
+
+  tryRegister(shortcuts.answer, 'answer', () => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      if (!overlayWin.isVisible()) overlayWin.show();
+      overlayWin.webContents.send('window:command', 'answer');
+    }
+  });
+
+  tryRegister(shortcuts.screenshot, 'screenshot', () => {
+    void openRegionSnip().catch((err) => logger.error('Shortcuts', `Snip failed: ${String(err)}`));
+  });
+
+  tryRegister(shortcuts.toggleAudio, 'toggleAudio', () => {
+    if (sidecar.isRunning()) {
+      sidecar.stop();
+    } else {
+      sidecar.start(storeManager.getState().settings.stt);
+    }
+  });
+
+  tryRegister(shortcuts.toggleSystemAudio, 'toggleSystemAudio', () => {
+    const next = storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        stt: {
+          ...state.settings.stt,
+          captureSystem: !state.settings.stt.captureSystem,
+        },
+      },
+    }));
+    sidecar.updateChannels(next.settings.stt.captureMic, next.settings.stt.captureSystem);
+  });
+
+  tryRegister(shortcuts.toggleChatMode, 'toggleChatMode', () => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        session: {
+          ...state.settings.session,
+          chatMode: state.settings.session.chatMode === 'copilot' ? 'chat' : 'copilot',
+        },
+      },
+    }));
+  });
+
+  tryRegister(shortcuts.toggleOverlay, 'toggleOverlay', () => toggleOverlayVisibility());
+
+  tryRegister(shortcuts.minimizeOverlay, 'minimizeOverlay', () => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      if (!overlayWin.isVisible()) overlayWin.show();
+      setOverlayMinimizedState(!isOverlayMinimized);
+    }
+  });
+
+  tryRegister(shortcuts.toggleDashboard, 'toggleDashboard', () => {
+    if (dashboardWin && !dashboardWin.isDestroyed() && dashboardWin.isVisible()) {
+      dashboardWin.hide();
+    } else {
+      createDashboardWindow();
+    }
+  });
+
+  tryRegister(shortcuts.prevAnswer, 'prevAnswer', () => {
+    overlayWin?.webContents.send('window:command', 'prevAnswer');
+  });
+
+  tryRegister(shortcuts.nextAnswer, 'nextAnswer', () => {
+    overlayWin?.webContents.send('window:command', 'nextAnswer');
+  });
+
+  tryRegister(shortcuts.focusInput, 'focusInput', () => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.show();
+      overlayWin.focus();
+      if (isOverlayMinimized) setOverlayMinimizedState(false);
+      overlayWin.webContents.send('window:command', 'focusInput');
+    }
+  });
+
+  tryRegister('CommandOrControl+Shift+Up', 'nudgeUp', () => nudgeOverlay(0, -40));
+  tryRegister('CommandOrControl+Shift+Down', 'nudgeDown', () => nudgeOverlay(0, 40));
+  tryRegister('CommandOrControl+Shift+Left', 'nudgeLeft', () => nudgeOverlay(-40, 0));
+  tryRegister('CommandOrControl+Shift+Right', 'nudgeRight', () => nudgeOverlay(40, 0));
+}
+
+function setupTray(): void {
+  const iconSvg =
+    'data:image/svg+xml;base64,' +
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#18191d"/><path d="M4 12V4l8 8V4" stroke="#f4f4f5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
+    ).toString('base64');
+
+  tray = new Tray(nativeImage.createFromDataURL(iconSvg));
+  tray.setToolTip('Ninja AI');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Show / Hide Overlay', click: () => toggleOverlayVisibility() },
+      { label: 'Open Workspace Dashboard', click: () => createDashboardWindow() },
+      { label: 'Open D: Drive Data Folder', click: () => void shell.openPath(storagePaths.dataDir) },
+      { type: 'separator' },
+      { label: 'Capture Screen Region', click: () => void openRegionSnip() },
+      { type: 'separator' },
+      { label: 'Quit Ninja AI', click: () => app.quit() },
+    ]),
+  );
+  tray.on('click', () => toggleOverlayVisibility());
+}
+
+function wireSidecarEvents(): void {
+  sidecar.onEvent((evt) => {
+    if (evt.type === 'status') {
+      broadcast('stt:status', { state: evt.state, detail: evt.detail });
+    } else if (evt.type === 'level') {
+      broadcast('stt:level', {
+        mic: evt.mic,
+        system: evt.system,
+        micSpeaking: evt.micSpeaking,
+        systemSpeaking: evt.systemSpeaking,
+      });
+    } else if (evt.type === 'devices') {
+      broadcast('stt:devices', evt.devices);
+    } else if (evt.type === 'error') {
+      broadcast('stt:error', evt.message);
+    } else if (evt.type === 'transcript') {
+      const entry: TranscriptEntry = {
+        id: createId('tr'),
+        channel: evt.channel,
+        text: evt.text,
+        timestampMs: evt.timestampMs,
+        isFinal: evt.isFinal,
+      };
+      const updatedState = storeManager.update((state) => {
+        const activeId = state.activeSessionId ?? state.sessions[0]?.id;
+        return {
+          ...state,
+          sessions: state.sessions.map((s) =>
+            s.id === activeId
+              ? { ...s, updatedAt: Date.now(), transcripts: [...s.transcripts, entry] }
+              : s,
+          ),
+        };
+      });
+      broadcast('stt:transcript', entry);
+
+      // Auto-Answer mode (GO Client parity)
+      const now = Date.now();
+      const shouldAuto = shouldTriggerAutoAnswer({
+        enabled: updatedState.settings.session.autoAnswer,
+        isStreaming: activeStreams.size > 0,
+        entry,
+        lastAutoTriggeredAt: lastAutoAnswerAt,
+        cooldownMs: updatedState.settings.session.autoAnswerCooldownMs,
+        nowMs: now,
+      });
+
+      if (shouldAuto) {
+        lastAutoAnswerAt = now;
+        const activeId = updatedState.activeSessionId ?? updatedState.sessions[0]?.id;
+        if (activeId) {
+          executeOllamaAsk({
+            sessionId: activeId,
+            question: '',
+            autoTriggered: true,
+          });
+        }
+      }
+    }
+  });
+}
+
+function registerIpcHandlers(): void {
+  // System & D: Drive Storage diagnostics
+  ipcMain.handle('system:get-storage-paths', () => storagePaths);
+
+  ipcMain.handle('system:open-data-dir', async () => {
+    await shell.openPath(storagePaths.dataDir);
+  });
+
+  ipcMain.handle('system:export-diagnostics', async () => {
+    const saveRes = await dialog.showSaveDialog({
+      defaultPath: path.join(storagePaths.logsDir, `ninja-ai-diagnostics-${Date.now()}.json`),
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return null;
+
+    const bundle = {
+      exportedAt: new Date().toISOString(),
+      platform: process.platform,
+      electronVersion: process.versions.electron,
+      nodeVersion: process.versions.node,
+      storagePaths,
+      settings: sanitizeSettingsForExport(storeManager.getState().settings),
+      recentLogs: logger.getRecentLines(),
+    };
+    fs.writeFileSync(saveRes.filePath, JSON.stringify(bundle, null, 2), 'utf-8');
+    return saveRes.filePath;
+  });
+
+  ipcMain.handle('store:get', () => storeManager.getState());
+
+  ipcMain.handle('store:update-settings', (_evt, patch: Partial<AppSettings>) => {
+    const next = storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ollama: { ...state.settings.ollama, ...(patch.ollama ?? {}) },
+        stt: { ...state.settings.stt, ...(patch.stt ?? {}) },
+        session: { ...state.settings.session, ...(patch.session ?? {}) },
+        window: { ...state.settings.window, ...(patch.window ?? {}) },
+        shortcuts: { ...state.settings.shortcuts, ...(patch.shortcuts ?? {}) },
+      },
+    }));
+
+    if (patch.window) {
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.setOpacity(Math.max(0.35, Math.min(1, next.settings.window.opacity)));
+        overlayWin.setContentProtection(next.settings.window.contentProtection);
+        overlayWin.setAlwaysOnTop(next.settings.window.alwaysOnTop, 'floating');
+        overlayWin.setSkipTaskbar(next.settings.window.hideFromTaskbar);
+        overlayWin.setIgnoreMouseEvents(next.settings.window.mousePassthrough, { forward: true });
+      }
+      if (dashboardWin && !dashboardWin.isDestroyed()) {
+        dashboardWin.setContentProtection(next.settings.window.hideDashboardFromScreenCapture);
+        dashboardWin.setSkipTaskbar(next.settings.window.hideFromTaskbar);
+      }
+    }
+    if (patch.shortcuts) {
+      registerGlobalShortcuts();
+    }
+    if (patch.stt) {
+      sidecar.updateChannels(next.settings.stt.captureMic, next.settings.stt.captureSystem);
+    }
+    return next;
+  });
+
+  ipcMain.handle('store:reset-shortcuts', () => {
+    const next = storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        shortcuts: { ...DEFAULT_SHORTCUTS },
+      },
+    }));
+    registerGlobalShortcuts();
+    return next;
+  });
+
+  ipcMain.handle('store:update-shortcut', (_evt, action: ShortcutAction, accelerator: string) => {
+    if (!isValidAccelerator(accelerator)) {
+      return {
+        ok: false,
+        store: storeManager.getState(),
+        error: `Invalid shortcut "${accelerator}". Include at least one modifier (Ctrl/Alt/Shift) + key.`,
+      };
+    }
+    const next = storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        shortcuts: {
+          ...state.settings.shortcuts,
+          [action]: accelerator,
+        },
+      },
+    }));
+    registerGlobalShortcuts();
+    return { ok: true, store: next };
+  });
+
+  ipcMain.handle(
+    'store:upsert-document',
+    (
+      _evt,
+      doc: { id?: string; title: string; kind: ContextDocKind; content: string; enabled: boolean },
+    ) => storeManager.update((state) => upsertDocument(state, doc)),
+  );
+
+  ipcMain.handle('store:delete-document', (_evt, id: string) =>
+    storeManager.update((state) => ({
+      ...state,
+      documents: state.documents.filter((d) => d.id !== id),
+    })),
+  );
+
+  ipcMain.handle('store:import-document-file', async (_evt, kind: ContextDocKind) => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Text & Markdown', extensions: ['md', 'txt', 'json', 'csv'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const title = path.basename(filePath, path.extname(filePath));
+    return storeManager.update((state) =>
+      upsertDocument(state, { title, kind, content, enabled: true }),
+    );
+  });
+
+  ipcMain.handle('store:create-session', (_evt, title?: string) => {
+    const session = createSession(title);
+    return storeManager.update((state) => ({
+      ...state,
+      sessions: [session, ...state.sessions],
+      activeSessionId: session.id,
+    }));
+  });
+
+  ipcMain.handle('store:select-session', (_evt, sessionId: string) =>
+    storeManager.update((state) => ({
+      ...state,
+      activeSessionId: state.sessions.some((s) => s.id === sessionId)
+        ? sessionId
+        : state.activeSessionId,
+    })),
+  );
+
+  ipcMain.handle('store:delete-session', (_evt, sessionId: string) =>
+    storeManager.update((state) => {
+      const remaining = state.sessions.filter((s) => s.id !== sessionId);
+      const sessions = remaining.length > 0 ? remaining : [createSession('Workspace Session')];
+      const activeSessionId =
+        state.activeSessionId === sessionId ? sessions[0].id : state.activeSessionId;
+      return { ...state, sessions, activeSessionId };
+    }),
+  );
+
+  ipcMain.handle('store:clear-transcripts', (_evt, sessionId: string) =>
+    storeManager.update((state) => ({
+      ...state,
+      sessions: state.sessions.map((s) =>
+        s.id === sessionId ? { ...s, transcripts: [], updatedAt: Date.now() } : s,
+      ),
+    })),
+  );
+
+  ipcMain.handle('store:export-markdown', async (_evt, sessionId: string) => {
+    const session = storeManager.getState().sessions.find((s) => s.id === sessionId);
+    if (!session) return null;
+    const markdown = exportSessionMarkdown(session);
+    const saveRes = await dialog.showSaveDialog({
+      defaultPath: path.join(
+        storagePaths.dataDir,
+        `${session.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.md`,
+      ),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return null;
+    fs.writeFileSync(saveRes.filePath, markdown, 'utf-8');
+    return saveRes.filePath;
+  });
+
+  // Ollama handlers
+  ipcMain.handle('ollama:list-models', async (_evt, override?: Partial<OllamaSettings>) => {
+    const settings = { ...storeManager.getState().settings.ollama, ...(override ?? {}) };
+    return listOllamaModels(settings);
+  });
+
+  ipcMain.handle('ollama:test-connection', async (_evt, override?: Partial<OllamaSettings>) => {
+    const settings = { ...storeManager.getState().settings.ollama, ...(override ?? {}) };
+    try {
+      const models = await listOllamaModels(settings);
+      return { ok: true, modelCount: models.length };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn('Ollama', `Connection test failed: ${msg}`);
+      return { ok: false, modelCount: 0, error: msg };
+    }
+  });
+
+  ipcMain.handle('ollama:ask', async (_evt, payload) => executeOllamaAsk(payload));
+
+  ipcMain.handle('ollama:generate-report', async (_evt, sessionId: string) => {
+    const state = storeManager.getState();
+    const session = state.sessions.find((s) => s.id === sessionId);
+    if (!session) {
+      throw new Error('Session not found.');
+    }
+    const ollamaSettings = state.settings.ollama;
+    const messages = buildSessionReportMessages(session, state.documents);
+    const result = await streamOllamaChat({
+      settings: ollamaSettings,
+      model: ollamaSettings.chatModel,
+      messages,
+      onDelta: () => {},
+    });
+
+    const report: SessionReport = {
+      markdown: result.content.trim() || 'No summary generated.',
+      generatedAt: Date.now(),
+      model: ollamaSettings.chatModel,
+      mode: ollamaSettings.mode,
+    };
+
+    storeManager.update((cur) => ({
+      ...cur,
+      sessions: cur.sessions.map((s) =>
+        s.id === sessionId ? { ...s, report, updatedAt: Date.now() } : s,
+      ),
+    }));
+
+    return report;
+  });
+
+  ipcMain.handle('ollama:abort', (_evt, requestId: string) => {
+    const controller = activeStreams.get(requestId);
+    if (controller) {
+      controller.abort();
+      activeStreams.delete(requestId);
+    }
+  });
+
+  // Screenshot / snip handlers
+  ipcMain.handle('screen:capture-full', async () => {
+    const wasVisible = Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
+    if (wasVisible && overlayWin) {
+      overlayWin.hide();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    try {
+      const cap = await capturePrimaryDisplayPng();
+      return cap.dataUrl;
+    } finally {
+      if (wasVisible && overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.show();
+      }
+    }
+  });
+
+  ipcMain.handle('screen:open-snip', async () => {
+    await openRegionSnip();
+  });
+
+  ipcMain.handle('screen:get-snip-background', () => pendingSnipBackground);
+
+  ipcMain.handle('screen:complete-snip', (_evt, bounds: CropRect | null) => {
+    const bg = pendingSnipBackground;
+    pendingSnipBackground = null;
+    if (snipWin && !snipWin.isDestroyed()) {
+      snipWin.close();
+    }
+    if (!bg) return;
+    const output = bounds ? cropDataUrl(bg, bounds) : bg;
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.show();
+      if (isOverlayMinimized) setOverlayMinimizedState(false);
+      overlayWin.webContents.send('screen:captured', output);
+    }
+  });
+
+  ipcMain.handle('screen:cancel-snip', () => {
+    pendingSnipBackground = null;
+    if (snipWin && !snipWin.isDestroyed()) {
+      snipWin.close();
+    }
+  });
+
+  // STT Sidecar handlers
+  ipcMain.handle('stt:check-env', () =>
+    sidecar.checkEnvironment(storeManager.getState().settings.stt.pythonPath),
+  );
+
+  ipcMain.handle('stt:install-deps', () =>
+    sidecar.installDependencies(storeManager.getState().settings.stt.pythonPath),
+  );
+
+  ipcMain.handle('stt:start', () => {
+    sidecar.start(storeManager.getState().settings.stt);
+  });
+
+  ipcMain.handle('stt:start-test', () => {
+    sidecar.startAudioTest(storeManager.getState().settings.stt);
+  });
+
+  ipcMain.handle('stt:stop', () => {
+    sidecar.stop();
+  });
+
+  ipcMain.handle('stt:toggle-channel', (_evt, channel: 'mic' | 'system') => {
+    const next = storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        stt: {
+          ...state.settings.stt,
+          captureMic: channel === 'mic' ? !state.settings.stt.captureMic : state.settings.stt.captureMic,
+          captureSystem:
+            channel === 'system' ? !state.settings.stt.captureSystem : state.settings.stt.captureSystem,
+        },
+      },
+    }));
+    sidecar.updateChannels(next.settings.stt.captureMic, next.settings.stt.captureSystem);
+    return next;
+  });
+
+  // Window handlers
+  ipcMain.handle('window:open-dashboard', () => {
+    createDashboardWindow();
+  });
+
+  ipcMain.handle('window:toggle-overlay', () => {
+    toggleOverlayVisibility();
+  });
+
+  ipcMain.handle('window:set-overlay-minimized', (_evt, minimized: boolean) => {
+    setOverlayMinimizedState(minimized);
+  });
+
+  ipcMain.handle('window:set-overlay-opacity', (_evt, opacity: number) => {
+    const clamped = Math.max(0.35, Math.min(1, opacity));
+    storeManager.update((state) => ({
+      ...state,
+      settings: { ...state.settings, window: { ...state.settings.window, opacity: clamped } },
+    }));
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.setOpacity(clamped);
+    }
+  });
+
+  ipcMain.handle('window:set-content-protection', (_evt, enabled: boolean) => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        window: { ...state.settings.window, contentProtection: enabled },
+      },
+    }));
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.setContentProtection(enabled);
+  });
+
+  ipcMain.handle('window:set-dashboard-content-protection', (_evt, enabled: boolean) => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        window: { ...state.settings.window, hideDashboardFromScreenCapture: enabled },
+      },
+    }));
+    if (dashboardWin && !dashboardWin.isDestroyed()) {
+      dashboardWin.setContentProtection(enabled);
+    }
+  });
+
+  ipcMain.handle('window:set-hide-from-taskbar', (_evt, hidden: boolean) => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        window: { ...state.settings.window, hideFromTaskbar: hidden },
+      },
+    }));
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.setSkipTaskbar(hidden);
+    if (dashboardWin && !dashboardWin.isDestroyed()) dashboardWin.setSkipTaskbar(hidden);
+  });
+
+  ipcMain.handle('window:set-ignore-mouse', (_evt, ignore: boolean) => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        window: { ...state.settings.window, mousePassthrough: ignore },
+      },
+    }));
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.setIgnoreMouseEvents(ignore, { forward: true });
+    }
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.show();
+      overlayWin.focus();
+    } else {
+      createOverlayWindow();
+    }
+  });
+
+  app.whenReady().then(() => {
+    logger.info('App', `Ninja AI starting (dataDir=${storagePaths.dataDir})`);
+    storeManager = new LocalStoreManager(storagePaths.storeFile, logger);
+    storeManager.subscribe((next: PersistedStore) => broadcast('store:changed', next));
+
+    registerIpcHandlers();
+    wireSidecarEvents();
+    setupTray();
+    createOverlayWindow();
+    registerGlobalShortcuts();
+  });
+
+  app.on('will-quit', () => {
+    logger.info('App', 'Ninja AI shutting down');
+    globalShortcut.unregisterAll();
+    sidecar.shutdown();
+    for (const ctrl of activeStreams.values()) {
+      ctrl.abort();
+    }
+    activeStreams.clear();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform === 'linux') {
+      app.quit();
+    }
+  });
+}

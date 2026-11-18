@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@import "highlight.js/styles/github-dark-dimmed.min.css";
+
+:root {
+  color-scheme: dark;
+  --surface-0: #111214;
+  --surface-1: #17181c;
+  --surface-2: #1f2127;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.kbd-cap {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: #a1a1aa;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Markdown prose inside overlay and dashboard */
+.ninja-markdown {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #e4e4e7;
+  user-select: text;
+}
+
+.ninja-markdown p {
+  margin: 0 0 10px 0;
+}
+
+.ninja-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.ninja-markdown h1,
+.ninja-markdown h2,
+.ninja-markdown h3 {
+  font-weight: 500;
+  color: #f4f4f5;
+  margin: 14px 0 6px 0;
+  line-height: 1.35;
+}
+
+.ninja-markdown h1 {
+  font-size: 16px;
+}
+
+.ninja-markdown h2 {
+  font-size: 15px;
+}
+
+.ninja-markdown h3 {
+  font-size: 14px;
+}
+
+.ninja-markdown ul,
+.ninja-markdown ol {
+  margin: 6px 0 10px 0;
+  padding-left: 20px;
+}
+
+.ninja-markdown li {
+  margin: 3px 0;
+}
+
+.ninja-markdown code:not(pre code) {
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #f4f4f5;
+}
+
+.ninja-markdown pre {
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: #0d0e11;
+  overflow-x: auto;
+}
+
+.ninja-markdown pre code {
+  display: block;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: transparent !important;
+}
+
+.ninja-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12.5px;
+}
+
+.ninja-markdown th,
+.ninja-markdown td {
+  border: 1px solid var(--hairline);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.ninja-markdown th {
+  background: rgba(255, 255, 255, 0.04);
+  font-weight: 500;
+}
+
+.ninja-markdown blockquote {
+  border-left: 2px solid rgba(255, 255, 255, 0.2);
+  padding-left: 12px;
+  margin: 8px 0;
+  color: #a1a1aa;
+}

@@ -16,14 +16,33 @@ export function resolveOllamaBaseUrl(
   return raw.replace(/\/+$/, '');
 }
 
+export function isOpenAiCompatible(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('api.groq.com') ||
+    lower.includes('openrouter.ai') ||
+    lower.includes('api.cerebras.ai') ||
+    lower.includes('together.xyz') ||
+    lower.includes('api.deepseek.com') ||
+    lower.includes('api.openai.com') ||
+    lower.endsWith('/v1') ||
+    lower.includes('/v1/')
+  );
+}
+
 export function buildOllamaHeaders(
-  settings: Pick<OllamaSettings, 'mode' | 'cloudApiKey'>,
+  settings: Pick<OllamaSettings, 'mode' | 'cloudApiKey' | 'cloudBaseUrl'>,
 ): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (settings.mode === 'cloud' && settings.cloudApiKey.trim().length > 0) {
-    headers.Authorization = `Bearer ${settings.cloudApiKey.trim()}`;
+  const key = settings.cloudApiKey?.trim();
+  if (settings.mode === 'cloud' && key && key.length > 0) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  if (settings.cloudBaseUrl && settings.cloudBaseUrl.toLowerCase().includes('openrouter.ai')) {
+    headers['HTTP-Referer'] = 'https://ninja-ai.local';
+    headers['X-Title'] = 'Ninja AI';
   }
   return headers;
 }
@@ -38,6 +57,14 @@ interface RawOllamaTagResponse {
       family?: string;
       parameter_size?: string;
     };
+  }>;
+}
+
+interface RawOpenAiModelsResponse {
+  data?: Array<{
+    id?: string;
+    name?: string;
+    created?: number;
   }>;
 }
 
@@ -57,6 +84,32 @@ export async function listOllamaModels(
       : signal ?? timeoutController.signal;
 
   try {
+    if (isOpenAiCompatible(baseUrl)) {
+      const endpoint = baseUrl.endsWith('/v1') || baseUrl.includes('/v1/')
+        ? `${baseUrl}/models`
+        : `${baseUrl}/v1/models`;
+
+      const response = await fetchImpl(endpoint, {
+        method: 'GET',
+        headers: buildOllamaHeaders(settings),
+        signal: combinedSignal,
+      });
+
+      if (!response.ok) {
+        const body = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
+        throw new Error(`Models query failed (${response.status}): ${body || response.statusText}`);
+      }
+
+      const data = (await response.json()) as RawOpenAiModelsResponse;
+      const list = Array.isArray(data.data) ? data.data : [];
+      return list
+        .map((item) => ({
+          name: item.id ?? item.name ?? '',
+          modifiedAt: item.created ? new Date(item.created * 1000).toISOString() : undefined,
+        }))
+        .filter((item) => item.name.length > 0);
+    }
+
     const response = await fetchImpl(`${baseUrl}/api/tags`, {
       method: 'GET',
       headers: buildOllamaHeaders(settings),
@@ -111,32 +164,87 @@ interface RawOllamaChatChunk {
   error?: string;
 }
 
+interface RawOpenAiChatChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string;
+      reasoning_content?: string;
+      reasoning?: string;
+    };
+    finish_reason?: string | null;
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
 export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<StreamOllamaChatResult> {
   const fetchImpl = params.fetchImpl ?? fetch;
   const startedAt = Date.now();
   const baseUrl = resolveOllamaBaseUrl(params.settings);
+  const useOpenAi = isOpenAiCompatible(baseUrl);
 
-  const response = await fetchImpl(`${baseUrl}/api/chat`, {
-    method: 'POST',
-    headers: buildOllamaHeaders(params.settings),
-    body: JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      stream: true,
-      options: {
+  let response: Response;
+  if (useOpenAi) {
+    const endpoint = baseUrl.endsWith('/v1') || baseUrl.includes('/v1/')
+      ? `${baseUrl}/chat/completions`
+      : `${baseUrl}/v1/chat/completions`;
+
+    const openAiMessages = params.messages.map((m) => {
+      if (m.images && m.images.length > 0) {
+        return {
+          role: m.role,
+          content: [
+            { type: 'text', text: m.content || '' },
+            ...m.images.map((img) => ({
+              type: 'image_url',
+              image_url: {
+                url: img.startsWith('data:') ? img : `data:image/png;base64,${img}`,
+              },
+            })),
+          ],
+        };
+      }
+      return {
+        role: m.role,
+        content: m.content,
+      };
+    });
+
+    response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: buildOllamaHeaders(params.settings),
+      body: JSON.stringify({
+        model: params.model,
+        messages: openAiMessages,
+        stream: true,
         temperature: params.settings.temperature,
-      },
-    }),
-    signal: params.signal,
-  });
+      }),
+      signal: params.signal,
+    });
+  } else {
+    response = await fetchImpl(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: buildOllamaHeaders(params.settings),
+      body: JSON.stringify({
+        model: params.model,
+        messages: params.messages,
+        stream: true,
+        options: {
+          temperature: params.settings.temperature,
+        },
+      }),
+      signal: params.signal,
+    });
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
-    throw new Error(`Ollama /api/chat failed (${response.status}): ${errText || response.statusText}`);
+    throw new Error(`Chat completion failed (${response.status}): ${errText || response.statusText}`);
   }
 
   if (!response.body) {
-    throw new Error('Ollama response stream was empty.');
+    throw new Error('Response stream was empty.');
   }
 
   const reader = response.body.getReader();
@@ -146,8 +254,40 @@ export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<
   let thinking = '';
 
   const processLine = (line: string) => {
-    const trimmed = line.trim();
+    let trimmed = line.trim();
     if (!trimmed) return;
+
+    if (useOpenAi) {
+      if (trimmed.startsWith('data: ')) {
+        trimmed = trimmed.slice(6).trim();
+      }
+      if (trimmed === '[DONE]') {
+        return;
+      }
+      let parsed: RawOpenAiChatChunk;
+      try {
+        parsed = JSON.parse(trimmed) as RawOpenAiChatChunk;
+      } catch {
+        params.onMalformedLine?.(trimmed);
+        return;
+      }
+      if (parsed.error?.message) {
+        throw new Error(`API error: ${parsed.error.message}`);
+      }
+      const delta = parsed.choices?.[0]?.delta;
+      const contentDelta = delta?.content ?? '';
+      const thinkingDelta = delta?.reasoning_content ?? delta?.reasoning ?? '';
+      if (contentDelta || thinkingDelta) {
+        content += contentDelta;
+        thinking += thinkingDelta;
+        params.onDelta({
+          ...(contentDelta ? { content: contentDelta } : {}),
+          ...(thinkingDelta ? { thinking: thinkingDelta } : {}),
+        });
+      }
+      return;
+    }
+
     let parsed: RawOllamaChatChunk;
     try {
       parsed = JSON.parse(trimmed) as RawOllamaChatChunk;

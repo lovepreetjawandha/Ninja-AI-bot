@@ -412,34 +412,92 @@ export const DashboardApp: React.FC = () => {
                     />
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Ollama Cloud Base URL</label>
-                      <input
-                        type="text"
-                        value={ollama.cloudBaseUrl}
-                        onChange={(e) => updateOllama({ cloudBaseUrl: e.target.value })}
-                        placeholder="https://ollama.com"
-                        className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] px-3 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
-                      />
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-zinc-400">Quick Cloud Presets:</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOllama({
+                            cloudBaseUrl: 'https://api.groq.com/openai/v1',
+                            chatModel: 'llama-3.3-70b-versatile',
+                            visionModel: 'llama-3.2-11b-vision-preview',
+                          })
+                        }
+                        className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                      >
+                        ⚡ Groq (Free · ~500 tok/s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOllama({
+                            cloudBaseUrl: 'https://openrouter.ai/api/v1',
+                            chatModel: 'meta-llama/llama-3.3-70b-instruct:free',
+                            visionModel: 'google/gemini-2.0-flash-exp:free',
+                          })
+                        }
+                        className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        🌐 OpenRouter (Free Tier)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOllama({
+                            cloudBaseUrl: 'https://api.cerebras.ai/v1',
+                            chatModel: 'llama3.1-8b',
+                            visionModel: 'llama3.1-8b',
+                          })
+                        }
+                        className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        🚀 Cerebras (Free · ~1,800 tok/s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOllama({
+                            cloudBaseUrl: 'https://ollama.com',
+                            chatModel: 'deepseek-v4.1-flash',
+                            visionModel: 'gemma4:31b',
+                          })
+                        }
+                        className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-white/10"
+                      >
+                        🦙 Ollama Cloud
+                      </button>
                     </div>
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Ollama Cloud API Key</label>
-                      <div className="relative">
+
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1.5">Cloud Base URL (Ollama or OpenAI-Compatible)</label>
                         <input
-                          type={showKey ? 'text' : 'password'}
-                          value={ollama.cloudApiKey}
-                          onChange={(e) => updateOllama({ cloudApiKey: e.target.value })}
-                          placeholder="Stored locally on D: drive only"
-                          className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] pl-3 pr-9 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
+                          type="text"
+                          value={ollama.cloudBaseUrl}
+                          onChange={(e) => updateOllama({ cloudBaseUrl: e.target.value })}
+                          placeholder="https://api.groq.com/openai/v1 or https://ollama.com"
+                          className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] px-3 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setShowKey((v) => !v)}
-                          className="absolute right-2.5 top-2 text-zinc-500 hover:text-zinc-200"
-                        >
-                          {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1.5">Cloud API Key</label>
+                        <div className="relative">
+                          <input
+                            type={showKey ? 'text' : 'password'}
+                            value={ollama.cloudApiKey}
+                            onChange={(e) => updateOllama({ cloudApiKey: e.target.value })}
+                            placeholder="gsk_..., sk-or-..., or Ollama key"
+                            className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] pl-3 pr-9 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowKey((v) => !v)}
+                            className="absolute right-2.5 top-2 text-zinc-500 hover:text-zinc-200"
+                          >
+                            {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildOllamaHeaders,
+  isOpenAiCompatible,
   listOllamaModels,
   resolveOllamaBaseUrl,
   streamOllamaChat,
@@ -31,10 +32,19 @@ function makeNdjsonStream(lines: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-describe('ollama client', () => {
+describe('ollama and openai-compatible client', () => {
   it('resolves local vs cloud base URLs cleanly without trailing slashes', () => {
     expect(resolveOllamaBaseUrl(baseSettings)).toBe('http://127.0.0.1:11434');
     expect(resolveOllamaBaseUrl({ ...baseSettings, mode: 'cloud' })).toBe('https://ollama.com');
+  });
+
+  it('detects OpenAI-compatible providers like Groq, OpenRouter, Cerebras, or /v1 endpoints', () => {
+    expect(isOpenAiCompatible('https://api.groq.com/openai/v1')).toBe(true);
+    expect(isOpenAiCompatible('https://openrouter.ai/api/v1')).toBe(true);
+    expect(isOpenAiCompatible('https://api.cerebras.ai/v1')).toBe(true);
+    expect(isOpenAiCompatible('http://127.0.0.1:8000/v1')).toBe(true);
+    expect(isOpenAiCompatible('https://ollama.com')).toBe(false);
+    expect(isOpenAiCompatible('http://127.0.0.1:11434')).toBe(false);
   });
 
   it('rejects non-http(s) URLs to prevent unsafe protocol usage', () => {
@@ -56,7 +66,7 @@ describe('ollama client', () => {
     });
   });
 
-  it('lists models from /api/tags and maps metadata', async () => {
+  it('lists models from /api/tags and maps metadata for native Ollama', async () => {
     const mockFetch = vi.fn(async (url: string) => {
       expect(url).toBe('http://127.0.0.1:11434/api/tags');
       return new Response(
@@ -84,6 +94,33 @@ describe('ollama client', () => {
         parameterSize: '7B',
       },
     ]);
+  });
+
+  it('lists models from OpenAI-compatible endpoint like Groq or OpenRouter', async () => {
+    const groqSettings: OllamaSettings = {
+      ...baseSettings,
+      mode: 'cloud',
+      cloudBaseUrl: 'https://api.groq.com/openai/v1',
+      cloudApiKey: 'gsk_test123',
+    };
+
+    const mockFetch = vi.fn(async (url: string) => {
+      expect(url).toBe('https://api.groq.com/openai/v1/models');
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: 'llama-3.3-70b-versatile', created: 1700000000 },
+            { id: 'llama-3.1-8b-instant', created: 1700000000 },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const models = await listOllamaModels(groqSettings, mockFetch as unknown as typeof fetch);
+    expect(models).toHaveLength(2);
+    expect(models[0].name).toBe('llama-3.3-70b-versatile');
+    expect(models[1].name).toBe('llama-3.1-8b-instant');
   });
 
   it('streams NDJSON chat chunks including partial line splits and thinking tokens', async () => {
@@ -119,6 +156,46 @@ describe('ollama client', () => {
     expect(contentChunks.join('')).toBe('Hello world');
     expect(result.content).toBe('Hello world');
     expect(result.thinking).toBe('plan');
+  });
+
+  it('streams SSE chat chunks from OpenAI-compatible provider like Groq/Cerebras', async () => {
+    const sseBody = makeNdjsonStream([
+      'data: {"choices":[{"delta":{"reasoning_content":"think step"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"Groq "}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"Fast!"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+
+    const mockFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
+      const parsed = JSON.parse(String(init?.body));
+      expect(parsed.model).toBe('llama-3.3-70b-versatile');
+      expect(parsed.stream).toBe(true);
+      return new Response(sseBody, { status: 200 });
+    });
+
+    const contentChunks: string[] = [];
+    const thinkingChunks: string[] = [];
+
+    const result = await streamOllamaChat({
+      settings: {
+        ...baseSettings,
+        mode: 'cloud',
+        cloudBaseUrl: 'https://api.groq.com/openai/v1',
+        cloudApiKey: 'gsk_test123',
+      },
+      model: 'llama-3.3-70b-versatile',
+      messages: [{ role: 'user', content: 'hello' }],
+      onDelta: ({ content, thinking }) => {
+        if (content) contentChunks.push(content);
+        if (thinking) thinkingChunks.push(thinking);
+      },
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(thinkingChunks.join('')).toBe('think step');
+    expect(contentChunks.join('')).toBe('Groq Fast!');
+    expect(result.content).toBe('Groq Fast!');
   });
 
   it('surfaces descriptive error messages on non-2xx responses', async () => {

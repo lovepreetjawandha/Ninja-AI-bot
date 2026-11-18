@@ -50,9 +50,8 @@ app.setPath('userData', electronUserDataDir);
 
 const logger = new DiagnosticLogger(storagePaths.logsDir);
 
-const DEV_SERVER_URL = process.env.NINJA_DEV_URL ?? (app.isPackaged ? '' : 'http://127.0.0.1:5179');
-const isDev =
-  Boolean(DEV_SERVER_URL) && !fs.existsSync(path.join(app.getAppPath(), 'dist', 'renderer', 'index.html'));
+const DEV_SERVER_URL = process.env.NINJA_DEV_URL;
+const isDev = Boolean(DEV_SERVER_URL);
 
 let overlayWin: BrowserWindow | null = null;
 let dashboardWin: BrowserWindow | null = null;
@@ -143,8 +142,15 @@ function createOverlayWindow(): BrowserWindow {
   loadWindowRoute(overlayWin, 'overlay');
 
   overlayWin.once('ready-to-show', () => {
+    logger.info('Window', 'Overlay ready-to-show triggered, showing window');
     overlayWin?.show();
   });
+  setTimeout(() => {
+    if (overlayWin && !overlayWin.isDestroyed() && !overlayWin.isVisible()) {
+      logger.info('Window', 'Fallback: showing overlay window');
+      overlayWin.show();
+    }
+  }, 1000);
 
   overlayWin.on('closed', () => {
     overlayWin = null;
@@ -182,9 +188,17 @@ function createDashboardWindow(): BrowserWindow {
   loadWindowRoute(dashboardWin, 'dashboard');
 
   dashboardWin.once('ready-to-show', () => {
+    logger.info('Window', 'Dashboard ready-to-show triggered, showing window');
     dashboardWin?.show();
     dashboardWin?.focus();
   });
+  setTimeout(() => {
+    if (dashboardWin && !dashboardWin.isDestroyed() && !dashboardWin.isVisible()) {
+      logger.info('Window', 'Fallback: showing dashboard window');
+      dashboardWin.show();
+      dashboardWin.focus();
+    }
+  }, 1000);
 
   dashboardWin.on('closed', () => {
     dashboardWin = null;

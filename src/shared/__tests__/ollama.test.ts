@@ -59,9 +59,11 @@ describe('ollama and openai-compatible client', () => {
   it('attaches Authorization bearer header only in cloud mode when key is set', () => {
     expect(buildOllamaHeaders(baseSettings)).toEqual({
       'Content-Type': 'application/json',
+      'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
     });
     expect(buildOllamaHeaders({ ...baseSettings, mode: 'cloud' })).toEqual({
       'Content-Type': 'application/json',
+      'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
       Authorization: 'Bearer test-cloud-key-123',
     });
   });

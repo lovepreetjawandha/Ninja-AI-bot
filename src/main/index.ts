@@ -73,6 +73,13 @@ function getPreloadPath(): string {
 }
 
 function loadWindowRoute(win: BrowserWindow, route: 'overlay' | 'dashboard' | 'snip'): void {
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    logger.error('Window', `Failed to load ${route} (${errorCode}): ${errorDescription} at ${validatedURL}`);
+  });
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    logger.info('Renderer', `[${route}:${level}] ${message} (${sourceId}:${line})`);
+  });
+
   if (isDev && DEV_SERVER_URL) {
     win.loadURL(`${DEV_SERVER_URL}/?window=${route}`);
   } else {
@@ -1030,6 +1037,7 @@ if (!gotLock) {
     wireSidecarEvents();
     setupTray();
     createOverlayWindow();
+    createDashboardWindow();
     registerGlobalShortcuts();
   });
 

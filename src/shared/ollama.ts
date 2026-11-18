@@ -35,6 +35,7 @@ export function buildOllamaHeaders(
 ): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
   };
   const key = settings.cloudApiKey?.trim();
   if (settings.mode === 'cloud' && key && key.length > 0) {

@@ -42,7 +42,9 @@ import { SttSidecarManager } from './sidecar';
 import { LocalStoreManager } from './store';
 
 // Resolve all app storage onto D:\Ninja AI\data (or NINJA_DATA_DIR) BEFORE app ready
-const appRoot = app.isPackaged ? path.dirname(process.execPath) : process.cwd();
+const appRoot = app.isPackaged
+  ? path.dirname(process.execPath)
+  : path.resolve(__dirname, '..', '..');
 const storagePaths: StoragePathsInfo = resolveStoragePaths(appRoot);
 const electronUserDataDir = path.join(storagePaths.dataDir, 'electron-userdata');
 fs.mkdirSync(electronUserDataDir, { recursive: true });

@@ -27,6 +27,7 @@ export class SttSidecarManager {
 
   resolveScriptPath(): string {
     const candidates = [
+      path.resolve(__dirname, '..', '..', 'python', 'stt_sidecar.py'),
       path.join(app.getAppPath(), 'python', 'stt_sidecar.py'),
       path.join(process.cwd(), 'python', 'stt_sidecar.py'),
       path.join(process.resourcesPath ?? '', 'python', 'stt_sidecar.py'),

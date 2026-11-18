@@ -1,19 +1,13 @@
 # Ninja AI
 
-Free, local-first desktop AI copilot built with Electron, React 19, TypeScript, Tailwind CSS, and a local Python `faster-whisper` audio sidecar. Connects to **Local Ollama** (`http://127.0.0.1:11434`) or **Ollama Cloud** (`https://ollama.com`) with **100% D: drive storage** (`D:\Ninja AI\data`).
+Free, local-first desktop AI copilot built with Electron, React 19, TypeScript, Tailwind CSS, and a local Python `faster-whisper` audio sidecar. Connects to **Ollama Cloud** (`https://ollama.com`) or **Local Ollama** (`http://127.0.0.1:11434`) with **100% D: drive storage** (`D:\Ninja AI\data`).
 
-## Full Feature Set
-- **Floating Overlay HUD**: Always-on-top translucent HUD with compact pill mode (`Ctrl+H`), click-through passthrough, taskbar hide, screen-capture protection, opacity control, and directional nudge (`Ctrl+Shift+Arrows`).
-- **Dual Ollama Provider**: Switch seamlessly between **Local Ollama** and **Ollama Cloud** in **Dashboard → Ollama & models** with live `/api/tags` model loading, custom model tags, streaming Markdown + KaTeX + syntax-highlighted code, reasoning trace viewer, and response language selector.
-- **Copilot Card & Multi-Turn Chat Modes (`Ctrl+Shift+C`)**: Flip between paginated single-card answers (`Ctrl+Left` / `Ctrl+Right`) and scrolling multi-turn chat threads.
-- **Auto-Answer Mode**: Automatically triggers Ollama when a substantive final `[System]` audio question arrives, with cooldown protection.
-- **Screenshot Region Snip (`Ctrl+Shift+S`)**: Drag-select any screen region (or capture full screen with `Enter`) and analyze directly with your chosen Vision model (`qwen2.5vl`, `llama3.2-vision`, `gemma3`).
-- **Live Dual-Channel Transcription (`Ctrl+Shift+A`)**: Offline microphone + Windows WASAPI system loopback capture via local Python `faster-whisper` (`python/stt_sidecar.py`), with instant audio level testing (`Test audio`).
-- **Local Workspace Dashboard (`Ctrl+Shift+D`)**:
-  - **Resumes, Positions & Reference Docs** with drag-and-drop file upload and per-item active toggles.
-  - **Sessions & Insights**: Generate structured AI session review reports (`Summary`, `Key Topics`, `Strengths`, `Gaps & Follow-ups`, `Action Items`) and export to Markdown.
-  - **Customizable Global Shortcuts** (click any keycap to rebind, or reset to defaults).
-  - **D: Drive Storage & Redacted Diagnostics**: All app data, Electron userData, logs, Whisper cache, Python venv, and Ollama models stay on `D:\Ninja AI\data`.
+## Documentation
+- [Architecture Overview](docs/ARCHITECTURE.md) — System topology, window layers, IPC bridge, and D: drive storage invariants
+- [Ollama Cloud & Local Setup](docs/OLLAMA_CLOUD_AND_LOCAL.md) — Cloud vs 100% free Local Ollama configuration, recommended Chat & Vision models, and API key hygiene
+- [Audio Capture & Offline Whisper](docs/AUDIO_AND_WHISPER.md) — Dual-channel Microphone + Windows WASAPI Loopback pipeline, VAD, and model sizing
+- [Meetings, Screen Sharing & Privacy](docs/STEALTH_AND_PRIVACY.md) — Screen-capture protection (`SetWindowDisplayAffinity`), audio isolation, camera ergonomics, and passthrough mode
+- [Shortcuts & User Guide](docs/SHORTCUTS_AND_USER_GUIDE.md) — Global hotkeys table and step-by-step live copilot, screenshot vision, and session insight workflows
 
 ## Quick Start (D: Drive Storage)
 

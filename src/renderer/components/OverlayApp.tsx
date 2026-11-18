@@ -51,6 +51,31 @@ export const OverlayApp: React.FC = () => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleHeaderMouseDown = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('button, input, textarea, a, .app-no-drag')) return;
+    dragStartRef.current = { x: e.screenX, y: e.screenY };
+  };
+
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragStartRef.current) return;
+      const dx = e.screenX - dragStartRef.current.x;
+      const dy = e.screenY - dragStartRef.current.y;
+      dragStartRef.current = { x: e.screenX, y: e.screenY };
+      void window.ninjaApi.window.moveOverlayBy(dx, dy);
+    };
+    const onMouseUp = () => {
+      dragStartRef.current = null;
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
 
   const session = getActiveSession(store);
   const turns = session?.turns ?? [];
@@ -202,9 +227,26 @@ export const OverlayApp: React.FC = () => {
   const ollama = store?.settings.ollama;
   const stt = store?.settings.stt;
 
+  const handleHeaderMouseEnter = () => {
+    if (winSettings?.mousePassthrough) {
+      void window.ninjaApi.window.setIgnoreMouseEvents(false);
+    }
+  };
+
+  const handleHeaderMouseLeave = () => {
+    if (winSettings?.mousePassthrough && !dragStartRef.current) {
+      void window.ninjaApi.window.setIgnoreMouseEvents(true);
+    }
+  };
+
   if (minimized) {
     return (
-      <div className="app-drag flex h-full w-full items-center justify-between rounded-xl border border-white/12 bg-[#111214]/95 px-3 text-zinc-100">
+      <div
+        onMouseDown={handleHeaderMouseDown}
+        onMouseEnter={handleHeaderMouseEnter}
+        onMouseLeave={handleHeaderMouseLeave}
+        className="flex h-full w-full cursor-grab active:cursor-grabbing select-none items-center justify-between rounded-xl border border-white/12 bg-[#111214]/95 px-3 text-zinc-100"
+      >
         <div className="flex items-center gap-2.5">
           <span
             className={`h-2 w-2 rounded-full ${
@@ -262,9 +304,16 @@ export const OverlayApp: React.FC = () => {
   }
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#111214]/95 text-zinc-100">
+    <div
+      onMouseEnter={handleHeaderMouseEnter}
+      onMouseLeave={handleHeaderMouseLeave}
+      className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#111214]/95 text-zinc-100"
+    >
       {/* Draggable Title & Telemetry Header */}
-      <header className="app-drag flex h-11 shrink-0 items-center justify-between border-b border-white/8 px-3">
+      <header
+        onMouseDown={handleHeaderMouseDown}
+        className="flex h-11 shrink-0 cursor-grab active:cursor-grabbing select-none items-center justify-between border-b border-white/8 px-3"
+      >
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
@@ -337,14 +386,18 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              void window.ninjaApi.window.setIgnoreMouseEvents(!(winSettings?.mousePassthrough ?? false))
+              void window.ninjaApi.window.setMousePassthrough(!(winSettings?.mousePassthrough ?? false))
             }
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
               winSettings?.mousePassthrough
                 ? 'bg-amber-500/15 text-amber-300'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
-            title="Toggle click-through passthrough (restore from tray or Dashboard)"
+            title={
+              winSettings?.mousePassthrough
+                ? 'Click-through active (clicks pass through overlay). Click to turn off.'
+                : 'Enable click-through (clicks pass through overlay; hover header to interact)'
+            }
           >
             <MousePointerClick className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>

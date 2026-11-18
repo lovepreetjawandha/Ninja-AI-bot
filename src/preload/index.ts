@@ -103,6 +103,8 @@ export interface NinjaApi {
     setDashboardContentProtection: (enabled: boolean) => Promise<void>;
     setHideFromTaskbar: (hidden: boolean) => Promise<void>;
     setIgnoreMouseEvents: (ignore: boolean) => Promise<void>;
+    setMousePassthrough: (enabled: boolean) => Promise<void>;
+    moveOverlayBy: (dx: number, dy: number) => Promise<void>;
     onCommand: (cb: (command: string) => void) => () => void;
   };
 }
@@ -175,6 +177,8 @@ const api: NinjaApi = {
       ipcRenderer.invoke('window:set-dashboard-content-protection', enabled),
     setHideFromTaskbar: (hidden) => ipcRenderer.invoke('window:set-hide-from-taskbar', hidden),
     setIgnoreMouseEvents: (ignore) => ipcRenderer.invoke('window:set-ignore-mouse', ignore),
+    setMousePassthrough: (enabled) => ipcRenderer.invoke('window:set-mouse-passthrough', enabled),
+    moveOverlayBy: (dx, dy) => ipcRenderer.invoke('window:move-overlay-by', dx, dy),
     onCommand: (cb) => subscribe('window:command', cb),
   },
 };

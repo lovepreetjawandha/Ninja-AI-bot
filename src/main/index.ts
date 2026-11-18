@@ -120,7 +120,7 @@ function createOverlayWindow(): BrowserWindow {
     transparent: true,
     backgroundColor: '#00000000',
     alwaysOnTop: winSettings.alwaysOnTop,
-    skipTaskbar: winSettings.hideFromTaskbar,
+    skipTaskbar: true,
     resizable: true,
     hasShadow: true,
     title: 'Ninja AI Overlay',
@@ -177,6 +177,7 @@ function createDashboardWindow(): BrowserWindow {
     backgroundColor: '#111214',
     autoHideMenuBar: true,
     show: false,
+    skipTaskbar: winSettings.hideFromTaskbar,
     title: 'Ninja AI — Workspace',
     webPreferences: {
       preload: getPreloadPath(),
@@ -1026,16 +1027,29 @@ function registerIpcHandlers(): void {
     if (dashboardWin && !dashboardWin.isDestroyed()) dashboardWin.setSkipTaskbar(hidden);
   });
 
-  ipcMain.handle('window:set-ignore-mouse', (_evt, ignore: boolean) => {
+  ipcMain.handle('window:set-mouse-passthrough', (_evt, enabled: boolean) => {
     storeManager.update((state) => ({
       ...state,
       settings: {
         ...state.settings,
-        window: { ...state.settings.window, mousePassthrough: ignore },
+        window: { ...state.settings.window, mousePassthrough: enabled },
       },
     }));
     if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.setIgnoreMouseEvents(enabled, { forward: true });
+    }
+  });
+
+  ipcMain.handle('window:set-ignore-mouse', (_evt, ignore: boolean) => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.setIgnoreMouseEvents(ignore, { forward: true });
+    }
+  });
+
+  ipcMain.handle('window:move-overlay-by', (_evt, dx: number, dy: number) => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      const [curX, curY] = overlayWin.getPosition();
+      overlayWin.setPosition(Math.round(curX + dx), Math.round(curY + dy));
     }
   });
 }

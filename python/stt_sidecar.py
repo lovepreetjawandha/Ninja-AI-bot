@@ -206,49 +206,36 @@ def list_audio_devices(backend: str) -> list[dict[str, Any]]:
 
         p = pyaudio.PyAudio()
         try:
-            wasapi_info = None
+            def_in_idx = -1
+            def_loop_idx = -1
             try:
-                wasapi_info = p.get_host_api_info_by_type(pyaudio.paWASAPI)
+                def_in_idx = int(p.get_default_input_device_info().get("index", -1))
             except Exception:
-                wasapi_info = None
-
-            default_in_idx = wasapi_info.get("defaultInputDevice", -1) if wasapi_info else -1
-            default_out_idx = wasapi_info.get("defaultOutputDevice", -1) if wasapi_info else -1
-            default_out_name = ""
-            if default_out_idx >= 0:
-                try:
-                    default_out_name = str(p.get_device_info_by_index(default_out_idx).get("name", ""))
-                except Exception:
-                    default_out_name = ""
+                pass
+            try:
+                def_loop_idx = int(p.get_default_wasapi_loopback().get("index", -1))
+            except Exception:
+                pass
 
             for idx in range(p.get_device_count()):
-                info = p.get_device_info_by_index(idx)
+                try:
+                    info = p.get_device_info_by_index(idx)
+                except Exception:
+                    continue
                 max_in = int(info.get("maxInputChannels", 0))
                 if max_in <= 0:
                     continue
                 is_loopback = bool(info.get("isLoopbackDevice", False))
                 name = str(info.get("name", f"Device {idx}"))
-                if is_loopback:
-                    devices.append(
-                        {
-                            "id": str(idx),
-                            "name": name,
-                            "kind": "system",
-                            "isDefault": bool(default_out_name and default_out_name in name),
-                        }
-                    )
-                else:
-                    # Filter to WASAPI mics when available to avoid duplicate MME/DirectSound entries
-                    if wasapi_info and info.get("hostApi") != wasapi_info.get("index"):
-                        continue
-                    devices.append(
-                        {
-                            "id": str(idx),
-                            "name": name,
-                            "kind": "mic",
-                            "isDefault": idx == default_in_idx,
-                        }
-                    )
+                is_default = (idx == def_loop_idx) if is_loopback else (idx == def_in_idx)
+                devices.append(
+                    {
+                        "id": str(idx),
+                        "name": name,
+                        "kind": "system" if is_loopback else "mic",
+                        "isDefault": is_default,
+                    }
+                )
         finally:
             p.terminate()
     elif backend == "soundcard":
@@ -531,23 +518,41 @@ class LiveCaptureRunner:
 
         p = pyaudio.PyAudio()
         try:
-            wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
-            mic_idx = int(mic_device_id) if mic_device_id is not None else int(wasapi["defaultInputDevice"])
+            mic_idx: Optional[int] = None
+            if mic_device_id is not None and str(mic_device_id).strip() != "":
+                try:
+                    mic_idx = int(mic_device_id)
+                except ValueError:
+                    mic_idx = None
+            if mic_idx is None:
+                try:
+                    def_mic = p.get_default_input_device_info()
+                    mic_idx = int(def_mic["index"])
+                except Exception:
+                    mic_idx = None
 
             sys_idx: Optional[int] = None
-            if system_device_id is not None:
-                sys_idx = int(system_device_id)
-            else:
-                default_out = p.get_device_info_by_index(int(wasapi["defaultOutputDevice"]))
-                if not default_out.get("isLoopbackDevice", False):
-                    for loopback in p.get_loopback_device_info_generator():
-                        if default_out["name"] in loopback["name"]:
-                            sys_idx = int(loopback["index"])
-                            break
-                else:
-                    sys_idx = int(default_out["index"])
+            if system_device_id is not None and str(system_device_id).strip() != "":
+                try:
+                    sys_idx = int(system_device_id)
+                except ValueError:
+                    sys_idx = None
+            if sys_idx is None:
+                try:
+                    def_loop = p.get_default_wasapi_loopback()
+                    sys_idx = int(def_loop["index"])
+                except Exception:
+                    try:
+                        wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
+                        default_out = p.get_device_info_by_index(int(wasapi["defaultOutputDevice"]))
+                        for loopback in p.get_loopback_device_info_generator():
+                            if default_out["name"] in loopback["name"]:
+                                sys_idx = int(loopback["index"])
+                                break
+                    except Exception:
+                        sys_idx = None
         except Exception as exc:
-            emit_event({"type": "error", "message": f"WASAPI device lookup failed: {exc}"})
+            emit_event({"type": "error", "message": f"Audio device lookup failed: {exc}"})
             p.terminate()
             return
         finally:
@@ -581,19 +586,50 @@ class LiveCaptureRunner:
         stream = None
         segmenter = VadSegmenter(sample_rate=TARGET_SAMPLE_RATE, threshold=vad_threshold)
         try:
-            info = p.get_device_info_by_index(device_index)
-            rate = int(info.get("defaultSampleRate", 48000))
+            try:
+                info = p.get_device_info_by_index(device_index)
+            except Exception:
+                if channel == "mic":
+                    info = p.get_default_input_device_info()
+                    device_index = int(info["index"])
+                else:
+                    info = p.get_default_wasapi_loopback()
+                    device_index = int(info["index"])
+
+            rate = int(info.get("defaultSampleRate", 44100))
             channels = max(1, min(2, int(info.get("maxInputChannels", 1))))
             frames_per_buffer = max(256, int(rate * 0.08))  # 80ms chunks
 
-            stream = p.open(
-                format=pyaudio.paFloat32,
-                channels=channels,
-                rate=rate,
-                input=True,
-                input_device_index=device_index,
-                frames_per_buffer=frames_per_buffer,
-            )
+            try:
+                stream = p.open(
+                    format=pyaudio.paFloat32,
+                    channels=channels,
+                    rate=rate,
+                    input=True,
+                    input_device_index=device_index,
+                    frames_per_buffer=frames_per_buffer,
+                )
+            except Exception:
+                # If opening the specified device fails with -9996 or format mismatch, fallback to system default
+                if channel == "mic":
+                    def_mic = p.get_default_input_device_info()
+                    device_index = int(def_mic["index"])
+                    rate = int(def_mic.get("defaultSampleRate", 44100))
+                    channels = max(1, min(2, int(def_mic.get("maxInputChannels", 1))))
+                else:
+                    def_loop = p.get_default_wasapi_loopback()
+                    device_index = int(def_loop["index"])
+                    rate = int(def_loop.get("defaultSampleRate", 48000))
+                    channels = max(1, min(2, int(def_loop.get("maxInputChannels", 2))))
+
+                stream = p.open(
+                    format=pyaudio.paFloat32,
+                    channels=channels,
+                    rate=rate,
+                    input=True,
+                    input_device_index=device_index,
+                    frames_per_buffer=frames_per_buffer,
+                )
 
             while not self._stop_event.is_set():
                 try:

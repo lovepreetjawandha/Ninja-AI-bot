@@ -142,6 +142,10 @@ function createOverlayWindow(): BrowserWindow {
 
   loadWindowRoute(overlayWin, 'overlay');
 
+  overlayWin.once('ready-to-show', () => {
+    overlayWin?.show();
+  });
+
   overlayWin.on('closed', () => {
     overlayWin = null;
   });
@@ -164,7 +168,7 @@ function createDashboardWindow(): BrowserWindow {
     minHeight: 600,
     backgroundColor: '#111214',
     autoHideMenuBar: true,
-    skipTaskbar: winSettings.hideFromTaskbar,
+    show: false,
     title: 'Ninja AI — Workspace',
     webPreferences: {
       preload: getPreloadPath(),
@@ -176,6 +180,11 @@ function createDashboardWindow(): BrowserWindow {
 
   dashboardWin.setContentProtection(winSettings.hideDashboardFromScreenCapture);
   loadWindowRoute(dashboardWin, 'dashboard');
+
+  dashboardWin.once('ready-to-show', () => {
+    dashboardWin?.show();
+    dashboardWin?.focus();
+  });
 
   dashboardWin.on('closed', () => {
     dashboardWin = null;
@@ -1017,9 +1026,15 @@ function registerIpcHandlers(): void {
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  app.exit(0);
 } else {
   app.on('second-instance', () => {
+    if (dashboardWin && !dashboardWin.isDestroyed()) {
+      dashboardWin.show();
+      dashboardWin.focus();
+    } else {
+      createDashboardWindow();
+    }
     if (overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.show();
       overlayWin.focus();

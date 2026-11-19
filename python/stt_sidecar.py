@@ -199,6 +199,45 @@ def detect_faster_whisper() -> bool:
         return False
 
 
+def find_loopback_device(p: Any) -> Optional[dict[str, Any]]:
+    """Robustly find a Windows WASAPI loopback device without throwing ValueError."""
+    # 1. Search for an explicit loopback device flag or name
+    for idx in range(p.get_device_count()):
+        try:
+            info = p.get_device_info_by_index(idx)
+            if info.get("isLoopbackDevice", False) or "[loopback]" in str(info.get("name", "")).lower():
+                return info
+        except Exception:
+            continue
+    # 2. Try loopback device generator
+    try:
+        for loopback in p.get_loopback_device_info_generator():
+            return loopback
+    except Exception:
+        pass
+    # 3. Fallback to default wasapi loopback
+    try:
+        return p.get_default_wasapi_loopback()
+    except Exception:
+        pass
+    return None
+
+
+def find_input_device(p: Any) -> Optional[dict[str, Any]]:
+    """Robustly find the default input microphone without crashing."""
+    try:
+        return p.get_default_input_device_info()
+    except Exception:
+        for idx in range(p.get_device_count()):
+            try:
+                info = p.get_device_info_by_index(idx)
+                if not info.get("isLoopbackDevice", False) and int(info.get("maxInputChannels", 0)) > 0:
+                    return info
+            except Exception:
+                continue
+    return None
+
+
 def list_audio_devices(backend: str) -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
     if backend == "pyaudiowpatch":
@@ -208,14 +247,12 @@ def list_audio_devices(backend: str) -> list[dict[str, Any]]:
         try:
             def_in_idx = -1
             def_loop_idx = -1
-            try:
-                def_in_idx = int(p.get_default_input_device_info().get("index", -1))
-            except Exception:
-                pass
-            try:
-                def_loop_idx = int(p.get_default_wasapi_loopback().get("index", -1))
-            except Exception:
-                pass
+            def_in = find_input_device(p)
+            if def_in:
+                def_in_idx = int(def_in.get("index", -1))
+            def_loop = find_loopback_device(p)
+            if def_loop:
+                def_loop_idx = int(def_loop.get("index", -1))
 
             for idx in range(p.get_device_count()):
                 try:
@@ -345,6 +382,7 @@ class LiveCaptureRunner:
         self._loaded_model_name: Optional[str] = None
         self._cloud_api_key: Optional[str] = None
         self._cloud_base_url: Optional[str] = None
+        self._pyaudio: Any = None
 
     def update_channels(self, capture_mic: bool, capture_system: bool) -> None:
         self._channel_enabled["mic"] = capture_mic
@@ -355,6 +393,12 @@ class LiveCaptureRunner:
         for t in self._threads:
             t.join(timeout=2.0)
         self._threads.clear()
+        if self._pyaudio is not None:
+            try:
+                self._pyaudio.terminate()
+            except Exception:
+                pass
+            self._pyaudio = None
         while not self._job_queue.empty():
             try:
                 self._job_queue.get_nowait()
@@ -516,57 +560,44 @@ class LiveCaptureRunner:
     ) -> None:
         import pyaudiowpatch as pyaudio  # type: ignore
 
-        p = pyaudio.PyAudio()
-        try:
-            mic_idx: Optional[int] = None
-            if mic_device_id is not None and str(mic_device_id).strip() != "":
-                try:
-                    mic_idx = int(mic_device_id)
-                except ValueError:
-                    mic_idx = None
-            if mic_idx is None:
-                try:
-                    def_mic = p.get_default_input_device_info()
-                    mic_idx = int(def_mic["index"])
-                except Exception:
-                    mic_idx = None
+        if self._pyaudio is None:
+            self._pyaudio = pyaudio.PyAudio()
+        p = self._pyaudio
 
-            sys_idx: Optional[int] = None
-            if system_device_id is not None and str(system_device_id).strip() != "":
-                try:
-                    sys_idx = int(system_device_id)
-                except ValueError:
-                    sys_idx = None
-            if sys_idx is None:
-                try:
-                    def_loop = p.get_default_wasapi_loopback()
-                    sys_idx = int(def_loop["index"])
-                except Exception:
-                    try:
-                        wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
-                        default_out = p.get_device_info_by_index(int(wasapi["defaultOutputDevice"]))
-                        for loopback in p.get_loopback_device_info_generator():
-                            if default_out["name"] in loopback["name"]:
-                                sys_idx = int(loopback["index"])
-                                break
-                    except Exception:
-                        sys_idx = None
-        except Exception as exc:
-            emit_event({"type": "error", "message": f"Audio device lookup failed: {exc}"})
-            p.terminate()
-            return
-        finally:
+        mic_idx: Optional[int] = None
+        if mic_device_id is not None and str(mic_device_id).strip() != "":
             try:
-                p.terminate()
+                candidate = int(mic_device_id)
+                info = p.get_device_info_by_index(candidate)
+                if not info.get("isLoopbackDevice", False) and int(info.get("maxInputChannels", 0)) > 0:
+                    mic_idx = candidate
             except Exception:
-                pass
+                mic_idx = None
+        if mic_idx is None:
+            def_mic = find_input_device(p)
+            if def_mic:
+                mic_idx = int(def_mic["index"])
+
+        sys_idx: Optional[int] = None
+        if system_device_id is not None and str(system_device_id).strip() != "":
+            try:
+                candidate = int(system_device_id)
+                info = p.get_device_info_by_index(candidate)
+                if info.get("isLoopbackDevice", False) or "[loopback]" in str(info.get("name", "")).lower():
+                    sys_idx = candidate
+            except Exception:
+                sys_idx = None
+        if sys_idx is None:
+            def_loop = find_loopback_device(p)
+            if def_loop:
+                sys_idx = int(def_loop["index"])
 
         for channel, dev_idx in (("mic", mic_idx), ("system", sys_idx)):
             if dev_idx is None or dev_idx < 0:
                 continue
             t = threading.Thread(
                 target=self._pyaudio_capture_worker,
-                args=(channel, dev_idx, vad_threshold, enqueue_segments),
+                args=(p, channel, dev_idx, vad_threshold, enqueue_segments),
                 name=f"capture-{channel}",
                 daemon=True,
             )
@@ -575,6 +606,7 @@ class LiveCaptureRunner:
 
     def _pyaudio_capture_worker(
         self,
+        p: Any,
         channel: str,
         device_index: int,
         vad_threshold: float,
@@ -582,7 +614,6 @@ class LiveCaptureRunner:
     ) -> None:
         import pyaudiowpatch as pyaudio  # type: ignore
 
-        p = pyaudio.PyAudio()
         stream = None
         segmenter = VadSegmenter(sample_rate=TARGET_SAMPLE_RATE, threshold=vad_threshold)
         try:
@@ -590,49 +621,32 @@ class LiveCaptureRunner:
                 info = p.get_device_info_by_index(device_index)
             except Exception:
                 if channel == "mic":
-                    info = p.get_default_input_device_info()
-                    device_index = int(info["index"])
+                    info = find_input_device(p)
                 else:
-                    info = p.get_default_wasapi_loopback()
-                    device_index = int(info["index"])
+                    info = find_loopback_device(p)
+                if not info:
+                    raise RuntimeError(f"Unable to resolve {channel} audio device")
+                device_index = int(info["index"])
 
             rate = int(info.get("defaultSampleRate", 44100))
             channels = max(1, min(2, int(info.get("maxInputChannels", 1))))
             frames_per_buffer = max(256, int(rate * 0.08))  # 80ms chunks
 
-            try:
-                stream = p.open(
-                    format=pyaudio.paFloat32,
-                    channels=channels,
-                    rate=rate,
-                    input=True,
-                    input_device_index=device_index,
-                    frames_per_buffer=frames_per_buffer,
-                )
-            except Exception:
-                # If opening the specified device fails with -9996 or format mismatch, fallback to system default
-                if channel == "mic":
-                    def_mic = p.get_default_input_device_info()
-                    device_index = int(def_mic["index"])
-                    rate = int(def_mic.get("defaultSampleRate", 44100))
-                    channels = max(1, min(2, int(def_mic.get("maxInputChannels", 1))))
-                else:
-                    def_loop = p.get_default_wasapi_loopback()
-                    device_index = int(def_loop["index"])
-                    rate = int(def_loop.get("defaultSampleRate", 48000))
-                    channels = max(1, min(2, int(def_loop.get("maxInputChannels", 2))))
-
-                stream = p.open(
-                    format=pyaudio.paFloat32,
-                    channels=channels,
-                    rate=rate,
-                    input=True,
-                    input_device_index=device_index,
-                    frames_per_buffer=frames_per_buffer,
-                )
+            stream = p.open(
+                format=pyaudio.paFloat32,
+                channels=channels,
+                rate=rate,
+                input=True,
+                input_device_index=device_index,
+                frames_per_buffer=frames_per_buffer,
+            )
 
             while not self._stop_event.is_set():
                 try:
+                    avail = stream.get_read_available()
+                    if avail < frames_per_buffer:
+                        time.sleep(0.02)
+                        continue
                     raw = stream.read(frames_per_buffer, exception_on_overflow=False)
                 except Exception:
                     time.sleep(0.05)
@@ -662,16 +676,12 @@ class LiveCaptureRunner:
         except Exception as exc:
             emit_event({"type": "error", "message": f"Audio capture ({channel}) error: {exc}"})
         finally:
-            try:
-                if stream is not None:
+            if stream is not None:
+                try:
                     stream.stop_stream()
                     stream.close()
-            except Exception:
-                pass
-            try:
-                p.terminate()
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
     def _level_emit_loop(self) -> None:
         while not self._stop_event.is_set():

@@ -14,6 +14,7 @@ import {
   Tray,
 } from 'electron';
 import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
+import { accumulateTranscript } from '../shared/transcriptAccumulator';
 import { redactSecretsFromText, sanitizeSettingsForExport } from '../shared/diagnostics';
 import { listOllamaModels, streamOllamaChat } from '../shared/ollama';
 import { buildChatMessages, buildSessionReportMessages } from '../shared/promptBuilder';
@@ -612,11 +613,22 @@ function setupTray(): void {
   tray.on('click', () => toggleOverlayVisibility());
 }
 
+let autoAnswerDebounceTimer: NodeJS.Timeout | null = null;
+let lastSystemSpeechTimestamp = 0;
+
 function wireSidecarEvents(): void {
   sidecar.onEvent((evt) => {
     if (evt.type === 'status') {
       broadcast('stt:status', { state: evt.state, detail: evt.detail });
     } else if (evt.type === 'level') {
+      if (evt.systemSpeaking) {
+        lastSystemSpeechTimestamp = Date.now();
+        // Postpone auto-answer while system speaker is actively speaking
+        if (autoAnswerDebounceTimer) {
+          clearTimeout(autoAnswerDebounceTimer);
+          autoAnswerDebounceTimer = null;
+        }
+      }
       broadcast('stt:level', {
         mic: evt.mic,
         system: evt.system,
@@ -635,39 +647,77 @@ function wireSidecarEvents(): void {
         timestampMs: evt.timestampMs,
         isFinal: evt.isFinal,
       };
+
+      let activeEntry: TranscriptEntry = entry;
       const updatedState = storeManager.update((state) => {
         const activeId = state.activeSessionId ?? state.sessions[0]?.id;
         return {
           ...state,
-          sessions: state.sessions.map((s) =>
-            s.id === activeId
-              ? { ...s, updatedAt: Date.now(), transcripts: [...s.transcripts, entry] }
-              : s,
-          ),
+          sessions: state.sessions.map((s) => {
+            if (s.id !== activeId) return s;
+            const res = accumulateTranscript(s.transcripts, entry);
+            activeEntry = res.activeEntry;
+            return {
+              ...s,
+              updatedAt: Date.now(),
+              transcripts: res.transcripts,
+            };
+          }),
         };
       });
-      broadcast('stt:transcript', entry);
+      broadcast('stt:transcript', activeEntry);
 
-      // Auto-Answer mode (GO Client parity)
-      const now = Date.now();
-      const shouldAuto = shouldTriggerAutoAnswer({
-        enabled: updatedState.settings.session.autoAnswer,
-        isStreaming: activeStreams.size > 0,
-        entry,
-        lastAutoTriggeredAt: lastAutoAnswerAt,
-        cooldownMs: updatedState.settings.session.autoAnswerCooldownMs,
-        nowMs: now,
-      });
+      // Intelligent Auto-Answer: accumulate speech, account for natural pauses, and verify question completeness
+      if (evt.channel === 'system') {
+        lastSystemSpeechTimestamp = Date.now();
+        if (autoAnswerDebounceTimer) {
+          clearTimeout(autoAnswerDebounceTimer);
+          autoAnswerDebounceTimer = null;
+        }
 
-      if (shouldAuto) {
-        lastAutoAnswerAt = now;
-        const activeId = updatedState.activeSessionId ?? updatedState.sessions[0]?.id;
-        if (activeId) {
-          executeOllamaAsk({
-            sessionId: activeId,
-            question: '',
-            autoTriggered: true,
-          });
+        const autoEnabled = updatedState.settings.session.autoAnswer;
+        if (autoEnabled && activeStreams.size === 0) {
+          const debounceDelayMs = 2000;
+          autoAnswerDebounceTimer = setTimeout(() => {
+            autoAnswerDebounceTimer = null;
+            const curState = storeManager.getState();
+            if (!curState.settings.session.autoAnswer || activeStreams.size > 0) return;
+
+            const activeId = curState.activeSessionId ?? curState.sessions[0]?.id;
+            const curSession = curState.sessions.find((s) => s.id === activeId);
+            if (!curSession || curSession.transcripts.length === 0) return;
+
+            const latest = curSession.transcripts[curSession.transcripts.length - 1];
+            if (latest.channel !== 'system') return;
+
+            const now = Date.now();
+            const silenceMs = now - lastSystemSpeechTimestamp;
+            const shouldAuto = shouldTriggerAutoAnswer({
+              enabled: curState.settings.session.autoAnswer,
+              isStreaming: activeStreams.size > 0,
+              entry: latest,
+              lastAutoTriggeredAt: lastAutoAnswerAt,
+              cooldownMs: curState.settings.session.autoAnswerCooldownMs,
+              recentSpeakerSilenceMs: silenceMs,
+              minSilenceMs: 1800,
+              nowMs: now,
+            });
+
+            if (shouldAuto) {
+              lastAutoAnswerAt = now;
+              executeOllamaAsk({
+                sessionId: activeId,
+                question: '',
+                autoTriggered: true,
+              });
+            }
+          }, debounceDelayMs);
+        }
+      } else if (evt.channel === 'mic') {
+        // If candidate speaks on microphone, cancel any pending auto-answer timer
+        if (autoAnswerDebounceTimer) {
+          clearTimeout(autoAnswerDebounceTimer);
+          autoAnswerDebounceTimer = null;
         }
       }
     }

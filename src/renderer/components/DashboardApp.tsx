@@ -542,8 +542,7 @@ export const DashboardApp: React.FC = () => {
                       <select
                         value={ollama.chatModel}
                         onChange={(e) => updateOllama({ chatModel: e.target.value })}
-                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-pointer"
-                        title="Select active model — updates immediately across HUD & Dashboard"
+                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default"
                       >
                         <optgroup label="⚡ Groq Ultra-Fast (Live Meetings & Speed Tiers)">
                           <option value="qwen/qwen3.8-27b">

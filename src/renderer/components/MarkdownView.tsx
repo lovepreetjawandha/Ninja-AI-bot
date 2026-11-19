@@ -35,8 +35,7 @@ function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) 
       <button
         type="button"
         onClick={handleCopy}
-        className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#17181c] px-2 py-1 text-[11px] text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[#23252c] hover:text-zinc-100"
-        title="Copy code"
+        className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#17181c] px-2 py-1 text-[11px] text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[#23252c] hover:text-zinc-100 cursor-default"
       >
         {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? 'Copied' : 'Copy'}</span>

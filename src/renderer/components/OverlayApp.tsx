@@ -341,16 +341,14 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void triggerAsk()}
-            className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors"
-            title="Answer now"
+            className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors cursor-default"
           >
             Answer
           </button>
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.setOverlayMinimized(false)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
-            title="Expand overlay"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
@@ -363,12 +361,12 @@ export const OverlayApp: React.FC = () => {
     <div
       onMouseEnter={handleHeaderMouseEnter}
       onMouseLeave={handleHeaderMouseLeave}
-      className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#111214]/95 text-zinc-100"
+      className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#111214]/95 text-zinc-100 cursor-default"
     >
       {/* Draggable Title & Telemetry Header */}
       <header
         onMouseDown={handleHeaderMouseDown}
-        className="flex h-11 shrink-0 cursor-grab active:cursor-grabbing select-none items-center justify-between border-b border-white/8 px-3"
+        className="flex h-11 shrink-0 cursor-default select-none items-center justify-between border-b border-white/8 px-3"
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
@@ -386,8 +384,7 @@ export const OverlayApp: React.FC = () => {
               <select
                 value={ollama.chatModel}
                 onChange={(e) => handleModelChange(e.target.value)}
-                className="h-6 rounded border border-white/10 bg-[#17181c] px-2 py-0 font-mono text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-pointer max-w-[210px] truncate transition-colors"
-                title={`Active Chat Model: ${ollama.chatModel} · Click to switch model in real-time`}
+                className="h-6 rounded border border-white/10 bg-[#17181c] px-2 py-0 font-mono text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default max-w-[210px] truncate transition-colors"
               >
                 <optgroup label="⚡ Groq Ultra-Fast (Live Meetings)">
                   <option value="qwen/qwen3.8-27b">⚡ qwen/qwen3.8-27b (95ms · Fastest)</option>
@@ -414,12 +411,11 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={handleToggleAutoAnswer}
-            className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors ${
+            className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors cursor-default ${
               autoAnswer
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
-            title="Auto-answer new System audio questions"
           >
             <Sparkles className="h-3 w-3" />
             <span>Auto</span>
@@ -428,12 +424,11 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={handleToggleChatMode}
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-default ${
               chatMode === 'chat'
                 ? 'bg-white/10 text-zinc-100'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
-            title={`Switch to ${chatMode === 'copilot' ? 'Chat thread' : 'Copilot card'} mode (${shortcuts ? formatAcceleratorForDisplay(shortcuts.toggleChatMode, platform) : 'Ctrl+Shift+C'})`}
           >
             <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
@@ -441,8 +436,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.screen.openSnip()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
-            title={`Capture screen (${shortcuts ? formatAcceleratorForDisplay(shortcuts.screenshot, platform) : 'Ctrl+Shift+S'})`}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <Camera className="h-4 w-4" strokeWidth={1.6} />
           </button>
@@ -450,12 +444,11 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={handleToggleAudio}
-            className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+            className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors cursor-default ${
               isListening
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
-            title="Start or stop dual-channel audio transcription (System + Mic)"
           >
             {isListening ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
             <span>{sttState === 'loading' ? 'Loading' : isListening ? 'Live' : 'Audio'}</span>
@@ -464,8 +457,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.openDashboard()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
-            title="Open workspace dashboard"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <LayoutDashboard className="h-4 w-4" strokeWidth={1.6} />
           </button>
@@ -473,8 +465,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.setOverlayMinimized(true)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
-            title="Minimize to pill"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
@@ -482,8 +473,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.toggleOverlay()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
-            title="Hide overlay"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
@@ -491,14 +481,13 @@ export const OverlayApp: React.FC = () => {
       </header>
 
       {/* Dual-channel Audio Telemetry & Live Transcript Drawer */}
-      <section className="shrink-0 border-b border-white/8 bg-[#141518] px-3 py-2">
+      <section className="shrink-0 border-b border-white/8 bg-[#141518] px-3 py-2 cursor-default">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => void window.ninjaApi.stt.toggleChannel('system')}
-              className="flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
-              title="Toggle system loopback audio"
+              className="flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-default"
             >
               {stt?.captureSystem ? (
                 <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
@@ -517,8 +506,7 @@ export const OverlayApp: React.FC = () => {
             <button
               type="button"
               onClick={() => void window.ninjaApi.stt.toggleChannel('mic')}
-              className="flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
-              title="Toggle microphone"
+              className="flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-default"
             >
               {stt?.captureMic ? (
                 <Mic className="h-3.5 w-3.5 text-zinc-200" />
@@ -540,8 +528,7 @@ export const OverlayApp: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void window.ninjaApi.store.clearSessionTranscripts(session.id)}
-                className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
-                title="Clear transcript"
+                className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-default"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -549,7 +536,7 @@ export const OverlayApp: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowTranscript((v) => !v)}
-              className="text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors tabular-nums"
+              className="text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors tabular-nums cursor-default"
             >
               Transcript ({session?.transcripts.length ?? 0})
             </button>
@@ -801,8 +788,7 @@ export const OverlayApp: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => removeAttachedImage(idx)}
-                    title="Remove image"
-                    className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white opacity-80 group-hover:opacity-100 hover:scale-110 transition-all shadow"
+                    className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white opacity-80 group-hover:opacity-100 hover:scale-110 transition-all shadow cursor-default"
                   >
                     <X className="h-2.5 w-2.5" />
                   </button>
@@ -817,16 +803,14 @@ export const OverlayApp: React.FC = () => {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach images (supports multiple) or paste with Ctrl+V"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors cursor-default"
             >
               <Paperclip className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => void window.ninjaApi.screen.openSnip()}
-              title="Snip screen area (Ctrl+Shift+S) - snip multiple times to add more"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors cursor-default"
             >
               <Camera className="h-3.5 w-3.5" />
             </button>

@@ -80,8 +80,8 @@ class VadSegmenter:
         sample_rate: int = TARGET_SAMPLE_RATE,
         threshold: float = 0.015,
         min_speech_ms: int = 350,
-        silence_hangover_ms: int = 650,
-        max_segment_ms: int = 15000,
+        silence_hangover_ms: int = 1200,
+        max_segment_ms: int = 20000,
     ) -> None:
         self.sample_rate = sample_rate
         self.threshold = threshold

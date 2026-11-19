@@ -21,8 +21,47 @@ body,
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
+/* Screen Share Stealth Cursor Invariants:
+   Keep mouse cursor visually neutral (standard pointer arrow) everywhere in HUD/Overlay.
+   Prevents I-beam cursor on text, grab/grabbing hand on drag, and unusual pointers during screen sharing. */
+html,
+body,
+#root,
+header,
+header:hover,
+header:active,
+.app-drag,
+.app-drag:hover,
+.app-drag:active,
+.ninja-markdown,
+.ninja-markdown *,
+p,
+span,
+div,
+h1,
+h2,
+h3,
+h4,
+li,
+td,
+th,
+button,
+select,
+label,
+a {
+  cursor: default !important;
+}
+
+/* Allow text cursor ONLY in interactive text fields where the user explicitly types */
+input,
+textarea,
+[contenteditable="true"] {
+  cursor: text !important;
+}
+
 .app-drag {
   -webkit-app-region: drag;
+  cursor: default !important;
 }
 
 .app-no-drag {

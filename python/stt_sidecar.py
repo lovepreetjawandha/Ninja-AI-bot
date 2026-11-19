@@ -201,7 +201,39 @@ def detect_faster_whisper() -> bool:
 
 def find_loopback_device(p: Any) -> Optional[dict[str, Any]]:
     """Robustly find a Windows WASAPI loopback device without throwing ValueError."""
-    # 1. Search for an explicit loopback device flag or name
+    # 1. Primary: default WASAPI loopback endpoint (matches active speakers)
+    try:
+        def_loop = p.get_default_wasapi_loopback()
+        if def_loop and (def_loop.get("isLoopbackDevice", False) or "[loopback]" in str(def_loop.get("name", "")).lower()):
+            return def_loop
+    except Exception:
+        pass
+
+    # 2. Match WASAPI default output device to its loopback companion
+    try:
+        wasapi_info = p.get_host_api_info_by_type(p.paWASAPI)
+        def_out = wasapi_info.get("defaultOutputDevice", -1)
+        if def_out >= 0:
+            spk = p.get_device_info_by_index(def_out)
+            spk_name = str(spk.get("name", "")).strip()
+            for idx in range(p.get_device_count()):
+                try:
+                    info = p.get_device_info_by_index(idx)
+                    if (info.get("isLoopbackDevice", False) or "[loopback]" in str(info.get("name", "")).lower()) and spk_name in str(info.get("name", "")):
+                        return info
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    # 3. Try loopback device generator
+    try:
+        for loopback in p.get_loopback_device_info_generator():
+            return loopback
+    except Exception:
+        pass
+
+    # 4. Search for an explicit loopback device flag or name
     for idx in range(p.get_device_count()):
         try:
             info = p.get_device_info_by_index(idx)
@@ -209,17 +241,7 @@ def find_loopback_device(p: Any) -> Optional[dict[str, Any]]:
                 return info
         except Exception:
             continue
-    # 2. Try loopback device generator
-    try:
-        for loopback in p.get_loopback_device_info_generator():
-            return loopback
-    except Exception:
-        pass
-    # 3. Fallback to default wasapi loopback
-    try:
-        return p.get_default_wasapi_loopback()
-    except Exception:
-        pass
+
     return None
 
 
@@ -245,8 +267,7 @@ def robust_open_stream(
 ) -> Optional[tuple[Any, int, int, dict[str, Any]]]:
     """
     Robustly open an audio stream for mic or loopback system audio.
-    Tries preferred device, default device, and all candidate devices
-    with multiple fallback sample rates (default, 48000, 44100, 16000) and channel counts.
+    Prioritizes default active audio devices and exact native WASAPI sample rates / channel counts.
     Never crashes; returns (stream, actual_rate, actual_channels, device_info) or None.
     """
     import pyaudiowpatch as pyaudio  # type: ignore
@@ -296,18 +317,19 @@ def robust_open_stream(
             continue
         try:
             info = p.get_device_info_by_index(dev_idx)
-        except Exception:
+        except Exception as exc:
+            sys.stderr.write(f"[stt_sidecar] Error reading device info idx={dev_idx}: {exc}\n")
             continue
 
-        def_rate = int(info.get("defaultSampleRate", 44100))
+        def_rate = int(info.get("defaultSampleRate", 48000 if channel == "system" else 44100))
         rates: list[int] = [def_rate]
         for r in (48000, 44100, 16000):
             if r not in rates:
                 rates.append(r)
 
-        max_ch = max(1, min(2, int(info.get("maxInputChannels", 1))))
+        max_ch = max(1, min(2, int(info.get("maxInputChannels", 2 if channel == "system" else 1))))
         channels_to_try = [max_ch]
-        if 1 not in channels_to_try:
+        if channel != "system" and 1 not in channels_to_try:
             channels_to_try.append(1)
 
         for rate in rates:
@@ -323,7 +345,10 @@ def robust_open_stream(
                         frames_per_buffer=frames_per_buffer,
                     )
                     return stream, rate, ch, info
-                except Exception:
+                except Exception as exc:
+                    sys.stderr.write(
+                        f"[stt_sidecar] Attempt failed for {channel} dev={dev_idx} ({info.get('name')}) rate={rate} ch={ch}: {exc}\n"
+                    )
                     continue
 
     return None
@@ -479,6 +504,8 @@ class LiveCaptureRunner:
         self._cloud_api_key: Optional[str] = None
         self._cloud_base_url: Optional[str] = None
         self._pyaudio: Any = None
+        self._active_streams: list[Any] = []
+        self._streams_lock = threading.Lock()
 
     def update_channels(self, capture_mic: bool, capture_system: bool) -> None:
         self._channel_enabled["mic"] = capture_mic
@@ -486,8 +513,17 @@ class LiveCaptureRunner:
 
     def stop(self) -> None:
         self._stop_event.set()
+        with self._streams_lock:
+            for s in self._active_streams:
+                try:
+                    s.stop_stream()
+                    s.close()
+                except Exception:
+                    pass
+            self._active_streams.clear()
+
         for t in self._threads:
-            t.join(timeout=2.0)
+            t.join(timeout=1.5)
         self._threads.clear()
         if self._pyaudio is not None:
             try:
@@ -639,13 +675,20 @@ class LiveCaptureRunner:
         except Exception:
             pass
 
-        self._whisper_model = WhisperModel(
-            model_name,
-            device=device,
-            compute_type=compute_type,
-            download_root=cache_dir,
-        )
-        self._loaded_model_name = model_name
+        try:
+            self._whisper_model = WhisperModel(
+                model_name,
+                device=device,
+                compute_type=compute_type,
+                download_root=cache_dir,
+            )
+            self._loaded_model_name = model_name
+        except Exception as exc:
+            sys.stderr.write(f"[stt_sidecar] faster-whisper load failed: {exc}\n")
+            raise RuntimeError(
+                f"Local faster-whisper unavailable ({exc}). "
+                "Please configure an API key in Settings -> Ollama Cloud API Key for ultra-fast cloud Whisper."
+            )
 
     def _start_pyaudiowpatch_threads(
         self,
@@ -688,10 +731,37 @@ class LiveCaptureRunner:
             if def_loop:
                 sys_idx = int(def_loop["index"])
 
-        for channel, dev_idx in (("mic", mic_idx), ("system", sys_idx)):
+        streams_to_run: list[tuple[str, Any, int, int, dict[str, Any]]] = []
+
+        # Open streams sequentially on the runner thread to prevent PortAudio thread collisions
+        if self._channel_enabled.get("mic", True):
+            mic_res = robust_open_stream(p, "mic", mic_idx)
+            if mic_res is not None:
+                stream, rate, ch, info = mic_res
+                with self._streams_lock:
+                    self._active_streams.append(stream)
+                streams_to_run.append(("mic", stream, rate, ch, info))
+            else:
+                emit_event({"type": "error", "message": "Microphone input unavailable. System loopback audio remains active."})
+
+        if self._channel_enabled.get("system", True):
+            sys_res = robust_open_stream(p, "system", sys_idx)
+            if sys_res is not None:
+                stream, rate, ch, info = sys_res
+                with self._streams_lock:
+                    self._active_streams.append(stream)
+                streams_to_run.append(("system", stream, rate, ch, info))
+            else:
+                emit_event({"type": "error", "message": "System loopback audio unavailable. Microphone audio remains active."})
+
+        if not streams_to_run:
+            emit_event({"type": "error", "message": "Both microphone and system audio loopback failed to initialize."})
+            return
+
+        for channel, stream, rate, channels, info in streams_to_run:
             t = threading.Thread(
                 target=self._pyaudio_capture_worker,
-                args=(p, channel, dev_idx, vad_threshold, enqueue_segments),
+                args=(stream, channel, rate, channels, info, vad_threshold, enqueue_segments),
                 name=f"capture-{channel}",
                 daemon=True,
             )
@@ -700,37 +770,46 @@ class LiveCaptureRunner:
 
     def _pyaudio_capture_worker(
         self,
-        p: Any,
+        stream: Any,
         channel: str,
-        device_index: Optional[int],
+        rate: int,
+        channels: int,
+        info: dict[str, Any],
         vad_threshold: float,
         enqueue_segments: bool = True,
     ) -> None:
-        import pyaudiowpatch as pyaudio  # type: ignore
-
-        stream = None
         segmenter = VadSegmenter(sample_rate=TARGET_SAMPLE_RATE, threshold=vad_threshold)
+        frames_per_buffer = max(256, int(rate * 0.08))  # 80ms chunks
+        silent_80ms = np.zeros(int(TARGET_SAMPLE_RATE * 0.08), dtype=np.float32)
+        last_audio_read_time = time.time()
+
         try:
-            res = robust_open_stream(p, channel, device_index)
-            if res is None:
-                if channel == "mic":
-                    emit_event({"type": "error", "message": "Microphone input unavailable. System loopback audio remains active."})
-                else:
-                    emit_event({"type": "error", "message": "System loopback audio unavailable. Microphone audio remains active."})
-                return
-
-            stream, rate, channels, info = res
-            frames_per_buffer = max(256, int(rate * 0.08))  # 80ms chunks
-
             while not self._stop_event.is_set():
                 try:
                     avail = stream.get_read_available()
                     if avail < frames_per_buffer:
+                        now = time.time()
+                        if now - last_audio_read_time >= 0.08:
+                            # WASAPI loopback sends 0 frames during speaker silence.
+                            # Feed synthetic silence to allow VadSegmenter silence hangover to advance naturally.
+                            last_audio_read_time = now
+                            with self._levels_lock:
+                                self._levels[channel] = 0.0
+                            segment = segmenter.push(silent_80ms)
+                            with self._levels_lock:
+                                self._speaking[channel] = segmenter.is_speaking
+                            if enqueue_segments and segment is not None:
+                                try:
+                                    self._job_queue.put_nowait((channel, segment))
+                                except queue.Full:
+                                    pass
                         time.sleep(0.02)
                         continue
+
                     raw = stream.read(frames_per_buffer, exception_on_overflow=False)
+                    last_audio_read_time = time.time()
                 except Exception:
-                    time.sleep(0.05)
+                    time.sleep(0.04)
                     continue
 
                 if not self._channel_enabled.get(channel, True):
@@ -757,12 +836,11 @@ class LiveCaptureRunner:
         except Exception as exc:
             emit_event({"type": "error", "message": f"Audio capture ({channel}) error: {exc}"})
         finally:
-            if stream is not None:
-                try:
-                    stream.stop_stream()
-                    stream.close()
-                except Exception:
-                    pass
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
 
     def _level_emit_loop(self) -> None:
         while not self._stop_event.is_set():

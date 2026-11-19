@@ -361,8 +361,14 @@ async function openRegionSnip(): Promise<void> {
   }
 
   const wasOverlayVisible = Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
+  const wasDashboardVisible = Boolean(dashboardWin && !dashboardWin.isDestroyed() && dashboardWin.isVisible());
   if (wasOverlayVisible && overlayWin) {
     overlayWin.hide();
+  }
+  if (wasDashboardVisible && dashboardWin) {
+    dashboardWin.hide();
+  }
+  if (wasOverlayVisible || wasDashboardVisible) {
     await new Promise((r) => setTimeout(r, 120));
   }
 
@@ -373,6 +379,9 @@ async function openRegionSnip(): Promise<void> {
     logger.error('ScreenCapture', `Failed to capture primary display: ${String(err)}`);
     if (wasOverlayVisible && overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.show();
+    }
+    if (wasDashboardVisible && dashboardWin && !dashboardWin.isDestroyed()) {
+      dashboardWin.show();
     }
     throw err;
   }
@@ -411,6 +420,9 @@ async function openRegionSnip(): Promise<void> {
     snipWin = null;
     if (wasOverlayVisible && overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.show();
+    }
+    if (wasDashboardVisible && dashboardWin && !dashboardWin.isDestroyed()) {
+      dashboardWin.show();
     }
   });
 }
@@ -905,7 +917,7 @@ function registerIpcHandlers(): void {
         overlayWin.setIgnoreMouseEvents(next.settings.window.mousePassthrough, { forward: true });
       }
       if (dashboardWin && !dashboardWin.isDestroyed()) {
-        dashboardWin.setContentProtection(next.settings.window.hideDashboardFromScreenCapture !== false);
+        dashboardWin.setContentProtection(Boolean(next.settings.window.hideDashboardFromScreenCapture));
         dashboardWin.setSkipTaskbar(next.settings.window.hideFromTaskbar !== false);
       }
     }

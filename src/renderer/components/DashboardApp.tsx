@@ -13,6 +13,7 @@ import {
   History,
   Keyboard,
   Loader2,
+  LogOut,
   Mic,
   Plus,
   RefreshCw,
@@ -438,6 +439,14 @@ export const DashboardApp: React.FC = () => {
           >
             <Sliders className="h-3.5 w-3.5" />
             <span>Toggle overlay HUD</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void window.ninjaApi.app.quit()}
+            className="flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 text-xs font-medium text-red-300 hover:bg-red-500/20 transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Quit Ninja AI</span>
           </button>
         </div>
       </aside>
@@ -1552,8 +1561,8 @@ export const DashboardApp: React.FC = () => {
                   },
                   {
                     label: 'Dashboard screen-share privacy protection',
-                    desc: 'Excludes the Dashboard workspace window from OS screen capture.',
-                    active: winSettings.hideDashboardFromScreenCapture,
+                    desc: 'When enabled, uses Windows DWM content protection on the Dashboard (note: Windows masks protected windows black in screenshots).',
+                    active: Boolean(winSettings.hideDashboardFromScreenCapture),
                     onClick: () => {
                       const next = !winSettings.hideDashboardFromScreenCapture;
                       updateWindow({ hideDashboardFromScreenCapture: next });
@@ -1562,22 +1571,12 @@ export const DashboardApp: React.FC = () => {
                   },
                   {
                     label: 'Hide app icon from taskbar',
-                    desc: 'Keeps Ninja AI accessible via system tray and global shortcuts without taskbar clutter.',
+                    desc: 'Keeps Ninja AI completely invisible from the Windows taskbar.',
                     active: winSettings.hideFromTaskbar,
                     onClick: () => {
                       const next = !winSettings.hideFromTaskbar;
                       updateWindow({ hideFromTaskbar: next });
                       void window.ninjaApi.window.setHideFromTaskbar(next);
-                    },
-                  },
-                  {
-                    label: 'Minimize to system tray',
-                    desc: 'Minimizing or closing the dashboard hides it to the system tray so background audio & AI continue running.',
-                    active: winSettings.minimizeToTray !== false,
-                    onClick: () => {
-                      const next = !(winSettings.minimizeToTray !== false);
-                      updateWindow({ minimizeToTray: next });
-                      void window.ninjaApi.window.setMinimizeToTray(next);
                     },
                   },
                   {

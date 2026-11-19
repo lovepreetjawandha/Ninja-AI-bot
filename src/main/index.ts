@@ -6,12 +6,10 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
-  Menu,
   nativeImage,
   screen,
   session,
   shell,
-  Tray,
 } from 'electron';
 import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
 import { accumulateTranscript } from '../shared/transcriptAccumulator';
@@ -68,7 +66,6 @@ const isDev = Boolean(DEV_SERVER_URL);
 let overlayWin: BrowserWindow | null = null;
 let dashboardWin: BrowserWindow | null = null;
 let snipWin: BrowserWindow | null = null;
-let tray: Tray | null = null;
 let isAppQuitting = false;
 
 let pendingSnipBackground: string | null = null;
@@ -302,7 +299,7 @@ function createDashboardWindow(): BrowserWindow {
     center: true,
     backgroundColor: '#111214',
     autoHideMenuBar: true,
-    show: false,
+    show: true,
     skipTaskbar: hideTaskbar,
     icon: getAppIcon(),
     title: 'Ninja AI — Workspace',
@@ -315,38 +312,16 @@ function createDashboardWindow(): BrowserWindow {
     },
   });
 
-  dashboardWin.setContentProtection(winSettings.hideDashboardFromScreenCapture !== false);
+  // Default is false so Windows DWM never blacks out the dashboard or screenshot captures
+  dashboardWin.setContentProtection(Boolean(winSettings.hideDashboardFromScreenCapture));
   dashboardWin.setSkipTaskbar(hideTaskbar);
   loadWindowRoute(dashboardWin, 'dashboard');
 
-  dashboardWin.once('ready-to-show', () => {
-    logger.info('Window', 'Dashboard ready-to-show triggered, showing window');
-    dashboardWin?.show();
-    dashboardWin?.focus();
-    if (hideTaskbar) {
-      dashboardWin?.setSkipTaskbar(true);
-    }
-  });
-  setTimeout(() => {
-    if (dashboardWin && !dashboardWin.isDestroyed() && !dashboardWin.isVisible()) {
-      logger.info('Window', 'Fallback: showing dashboard window');
-      dashboardWin.show();
-      dashboardWin.focus();
-      if (hideTaskbar) {
-        dashboardWin.setSkipTaskbar(true);
-      }
-    }
-  }, 1000);
-
-  // When minimizeToTray or hideFromTaskbar is active, cleanly hide to system tray
   dashboardWin.on('minimize', () => {
-    const currentSettings = storeManager.getState().settings.window;
-    if (currentSettings.minimizeToTray !== false || currentSettings.hideFromTaskbar !== false) {
-      dashboardWin?.hide();
-    }
+    dashboardWin?.hide();
   });
 
-  // When closing with X button, hide to tray instead of destroying window so React state persists
+  // When closing with X button, hide instead of destroying window so React state persists
   dashboardWin.on('close', (e: Electron.Event) => {
     if (!isAppQuitting) {
       e.preventDefault();
@@ -808,30 +783,6 @@ function registerGlobalShortcuts(): void {
   tryRegister('CommandOrControl+Shift+Down', 'nudgeDown', () => nudgeOverlay(0, 40));
   tryRegister('CommandOrControl+Shift+Left', 'nudgeLeft', () => nudgeOverlay(-40, 0));
   tryRegister('CommandOrControl+Shift+Right', 'nudgeRight', () => nudgeOverlay(40, 0));
-}
-
-function setupTray(): void {
-  tray = new Tray(getAppIcon());
-  tray.setToolTip('Ninja AI');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open Workspace Dashboard', click: () => toggleDashboardVisibility() },
-      { label: 'Show / Hide Overlay', click: () => toggleOverlayVisibility() },
-      { type: 'separator' },
-      { label: 'Capture Screen Region', click: () => void openRegionSnip() },
-      { label: 'Open D: Drive Data Folder', click: () => void shell.openPath(storagePaths.dataDir) },
-      { type: 'separator' },
-      {
-        label: 'Quit Ninja AI',
-        click: () => {
-          isAppQuitting = true;
-          app.quit();
-        },
-      },
-    ]),
-  );
-  tray.on('click', () => toggleDashboardVisibility());
-  tray.on('double-click', () => toggleDashboardVisibility());
 }
 
 function wireSidecarEvents(): void {
@@ -1342,6 +1293,11 @@ function registerIpcHandlers(): void {
     return next;
   });
 
+  ipcMain.handle('app:quit', () => {
+    isAppQuitting = true;
+    app.quit();
+  });
+
   // Window handlers
   ipcMain.handle('window:open-dashboard', () => {
     toggleDashboardVisibility();
@@ -1510,7 +1466,6 @@ if (!gotLock) {
 
     registerIpcHandlers();
     wireSidecarEvents();
-    setupTray();
     createOverlayWindow();
     registerGlobalShortcuts();
   });

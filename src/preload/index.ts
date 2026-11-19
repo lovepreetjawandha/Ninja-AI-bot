@@ -83,6 +83,9 @@ export interface NinjaApi {
     abort: (requestId: string) => Promise<void>;
     onStream: (cb: (event: OllamaStreamEvent) => void) => () => void;
   };
+  app: {
+    quit: () => Promise<void>;
+  };
   screen: {
     captureFull: () => Promise<string>;
     openSnip: () => Promise<void>;
@@ -170,6 +173,9 @@ const api: NinjaApi = {
     generateSessionReport: (sessionId) => ipcRenderer.invoke('ollama:generate-report', sessionId),
     abort: (requestId) => ipcRenderer.invoke('ollama:abort', requestId),
     onStream: (cb) => subscribe('ollama:stream', cb),
+  },
+  app: {
+    quit: () => ipcRenderer.invoke('app:quit'),
   },
   screen: {
     captureFull: () => ipcRenderer.invoke('screen:capture-full'),

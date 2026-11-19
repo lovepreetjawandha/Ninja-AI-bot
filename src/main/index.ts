@@ -37,6 +37,7 @@ import type {
 } from '../shared/types';
 import { DiagnosticLogger } from './logger';
 import { resolveStoragePaths } from './paths';
+import { parseDocumentBuffer, parseDocumentFile } from './docParser';
 import { capturePrimaryDisplayPng, cropDataUrl, type CropRect } from './screenshot';
 import { SttSidecarManager } from './sidecar';
 import { LocalStoreManager } from './store';
@@ -773,16 +774,46 @@ function registerIpcHandlers(): void {
   ipcMain.handle('store:import-document-file', async (_evt, kind: ContextDocKind) => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
-      filters: [{ name: 'Text & Markdown', extensions: ['md', 'txt', 'json', 'csv'] }],
+      filters: [
+        {
+          name: 'Resumes & Documents (*.pdf, *.docx, *.doc, *.rtf, *.txt, *.md)',
+          extensions: ['pdf', 'docx', 'doc', 'rtf', 'txt', 'md', 'markdown', 'json'],
+        },
+      ],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = result.filePaths[0];
-    const content = fs.readFileSync(filePath, 'utf-8');
-    const title = path.basename(filePath, path.extname(filePath));
-    return storeManager.update((state) =>
-      upsertDocument(state, { title, kind, content, enabled: true }),
-    );
+    try {
+      const { text, title } = await parseDocumentFile(filePath);
+      return storeManager.update((state) =>
+        upsertDocument(state, { title, kind, content: text, enabled: true }),
+      );
+    } catch (err) {
+      logger.error('DocParser', `Failed to parse document ${filePath}: ${String(err)}`);
+      throw err;
+    }
   });
+
+  ipcMain.handle(
+    'store:import-document-buffer',
+    async (
+      _evt,
+      payload: { name: string; buffer: Uint8Array; kind: ContextDocKind },
+    ) => {
+      try {
+        const { text, title } = await parseDocumentBuffer(
+          Buffer.from(payload.buffer),
+          payload.name,
+        );
+        return storeManager.update((state) =>
+          upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
+        );
+      } catch (err) {
+        logger.error('DocParser', `Failed to parse dropped file ${payload.name}: ${String(err)}`);
+        throw err;
+      }
+    },
+  );
 
   ipcMain.handle('store:create-session', (_evt, title?: string) => {
     const session = createSession(title);

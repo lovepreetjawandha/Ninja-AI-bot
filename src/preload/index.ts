@@ -58,6 +58,11 @@ export interface NinjaApi {
     }) => Promise<PersistedStore>;
     deleteDocument: (id: string) => Promise<PersistedStore>;
     importDocumentFile: (kind: ContextDocKind) => Promise<PersistedStore | null>;
+    importDocumentBuffer: (payload: {
+      name: string;
+      buffer: Uint8Array;
+      kind: ContextDocKind;
+    }) => Promise<PersistedStore>;
     createSession: (title?: string) => Promise<PersistedStore>;
     selectSession: (sessionId: string) => Promise<PersistedStore>;
     deleteSession: (sessionId: string) => Promise<PersistedStore>;
@@ -131,6 +136,8 @@ const api: NinjaApi = {
     upsertDocument: (doc) => ipcRenderer.invoke('store:upsert-document', doc),
     deleteDocument: (id) => ipcRenderer.invoke('store:delete-document', id),
     importDocumentFile: (kind) => ipcRenderer.invoke('store:import-document-file', kind),
+    importDocumentBuffer: (payload) =>
+      ipcRenderer.invoke('store:import-document-buffer', payload),
     createSession: (title) => ipcRenderer.invoke('store:create-session', title),
     selectSession: (sessionId) => ipcRenderer.invoke('store:select-session', sessionId),
     deleteSession: (sessionId) => ipcRenderer.invoke('store:delete-session', sessionId),

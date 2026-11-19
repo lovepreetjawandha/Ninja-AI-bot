@@ -200,16 +200,42 @@ export const DashboardApp: React.FC = () => {
     e.preventDefault();
     setDraggingFiles(false);
     const files = Array.from(e.dataTransfer.files);
-    const kind: ContextDocKind = docFilter === 'all' ? 'notes' : docFilter;
     for (const file of files) {
-      const content = await file.text();
-      const title = file.name.replace(/\.[^.]+$/, '');
-      await window.ninjaApi.store.upsertDocument({
-        title,
-        kind,
-        content,
-        enabled: true,
-      });
+      let kind: ContextDocKind = docFilter === 'all' ? 'resume' : docFilter;
+      const lower = file.name.toLowerCase();
+      if (lower.includes('resume') || lower.includes('cv') || lower.includes('profile')) {
+        kind = 'resume';
+      } else if (
+        lower.includes('job') ||
+        lower.includes('jd') ||
+        lower.includes('spec') ||
+        lower.includes('role') ||
+        lower.includes('position')
+      ) {
+        kind = 'role';
+      }
+
+      try {
+        const arrayBuf = await file.arrayBuffer();
+        await window.ninjaApi.store.importDocumentBuffer({
+          name: file.name,
+          buffer: new Uint8Array(arrayBuf),
+          kind,
+        });
+      } catch (err) {
+        try {
+          const content = await file.text();
+          const title = file.name.replace(/\.[^.]+$/, '');
+          await window.ninjaApi.store.upsertDocument({
+            title,
+            kind,
+            content,
+            enabled: true,
+          });
+        } catch {
+          // Ignore parse failure
+        }
+      }
     }
   };
 
@@ -679,13 +705,31 @@ export const DashboardApp: React.FC = () => {
                 }}
                 onDragLeave={() => setDraggingFiles(false)}
                 onDrop={(e) => void handleDropContextFiles(e)}
-                className={`rounded-xl border border-dashed px-4 py-4 text-center text-xs transition-colors ${
+                onClick={() =>
+                  void window.ninjaApi.store.importDocumentFile(
+                    docFilter === 'all' ? 'resume' : docFilter,
+                  )
+                }
+                className={`rounded-xl border border-dashed px-4 py-5 text-center transition-colors cursor-pointer select-none ${
                   draggingFiles
-                    ? 'border-zinc-200 bg-white/[0.05] text-zinc-100'
-                    : 'border-white/12 bg-[#141518] text-zinc-500'
+                    ? 'border-emerald-400 bg-emerald-500/[0.08] text-emerald-200'
+                    : 'border-white/12 bg-[#141518] text-zinc-400 hover:border-white/25 hover:bg-[#18191d]'
                 }`}
               >
-                Drag and drop .txt, .md, or .json files here to attach them as local context
+                <div className="flex flex-col items-center justify-center gap-1.5">
+                  <Upload className="h-4 w-4 text-zinc-400" />
+                  <div className="text-xs font-medium text-zinc-200">
+                    Drop your resume or job description here, or click to browse
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    Supports <span className="text-zinc-300 font-mono">.pdf</span>,{' '}
+                    <span className="text-zinc-300 font-mono">.docx</span>,{' '}
+                    <span className="text-zinc-300 font-mono">.doc</span>,{' '}
+                    <span className="text-zinc-300 font-mono">.rtf</span>,{' '}
+                    <span className="text-zinc-300 font-mono">.txt</span>, and{' '}
+                    <span className="text-zinc-300 font-mono">.md</span>
+                  </div>
+                </div>
               </div>
 
               {editingDoc && (

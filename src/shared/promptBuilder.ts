@@ -101,7 +101,7 @@ export function buildChatMessages(input: BuildChatMessagesInput): OllamaChatMess
     );
   } else if (transcriptBlock) {
     userParts.push(
-      'Respond directly to the latest question or topic from the live transcript with clear, concise points and concrete examples if relevant.',
+      'Respond directly to the latest question or topic from the live transcript. If multiple interviewers or speakers are participating in the meeting, identify the active question being asked, preserve the complete conversational context across speakers, and provide a direct, comprehensive, and accurate answer without losing context.',
     );
   } else {
     userParts.push('How can I help? Provide a concise response.');

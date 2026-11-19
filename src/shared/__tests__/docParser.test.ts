@@ -1,8 +1,54 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { stripRtf, extractLegacyDocText, parseDocumentBuffer, parseDocumentFile } from '../../main/docParser';
 
 describe('docParser', () => {
+  const testDir = path.resolve('D:/Ninja AI/data/tmp/test_fixtures_vitest');
+
+  beforeAll(async () => {
+    await fs.promises.mkdir(testDir, { recursive: true });
+
+    // 1. Plain text & Markdown
+    await fs.promises.writeFile(path.join(testDir, 'resume.txt'), 'David Lee - Cloud Architect\nKubernetes, Terraform, GCP, Docker');
+    await fs.promises.writeFile(path.join(testDir, 'resume.md'), '# Sarah Connor - Security Engineer\nOWASP, Penetration Testing, IAM');
+
+    // 2. RTF
+    await fs.promises.writeFile(
+      path.join(testDir, 'resume.rtf'),
+      '{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Calibri;}} \\f0\\fs24 Alex Morgan - Machine Learning Engineer\\par PyTorch, CUDA, Whisper\\par}',
+    );
+
+    // 3. PDF
+    const pdfBytes = Buffer.from(
+      '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length 72 >>\nstream\nBT\n/F1 24 Tf\n100 700 Td\n(Michael Scott - Regional Manager and Sales Director) Tj\nET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000244 00000 n \n0000000366 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n445\n%%EOF\n',
+    );
+    await fs.promises.writeFile(path.join(testDir, 'resume.pdf'), pdfBytes);
+
+    // 4. DOCX via python-docx in venv
+    const pyExe = 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe';
+    const pyScript = `import docx
+d = docx.Document()
+d.add_heading('John Doe - Senior Full Stack Engineer', 0)
+d.add_paragraph('Experienced in React, TypeScript, Python, and AWS.')
+d.save(r'${path.join(testDir, 'resume.docx')}')
+`;
+    try {
+      execFileSync(pyExe, ['-c', pyScript]);
+    } catch {
+      // fallback
+    }
+  });
+
+  afterAll(async () => {
+    try {
+      await fs.promises.rm(testDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+  });
+
   it('strips RTF syntax correctly to extract clean text', () => {
     const sampleRtf = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\deflang1033{\\fonttbl{\\f0\\fnil\\fcharset0 Calibri;}}
 {\\*\\generator Riched20 10.0.19041}\\viewkind4\\uc1 
@@ -35,8 +81,6 @@ Led migration to AWS ECS resulting in 40% cost reduction.\\par
   });
 
   it('extracts text from real DOCX, PDF, RTF, TXT, and MD files on disk', async () => {
-    const testDir = path.resolve('D:/Ninja AI/data/tmp/test_docs');
-
     const docxResult = await parseDocumentFile(path.join(testDir, 'resume.docx'));
     expect(docxResult.title).toBe('resume');
     expect(docxResult.text).toContain('John Doe - Senior Full Stack Engineer');

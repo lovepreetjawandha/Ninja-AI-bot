@@ -72,6 +72,32 @@ describe('promptBuilder', () => {
     expect(messages[1].content).toContain('Analyze the attached screenshot');
   });
 
+  it('supports multiple attached images with custom prompt', () => {
+    const messages = buildChatMessages({
+      systemPrompt: 'Help concisely.',
+      documents: [],
+      transcripts: [],
+      question: 'Compare image 1 and image 2: find the bug in the second image.',
+      images: ['data:image/png;base64,IMG1_DATA', 'data:image/jpeg;base64,IMG2_DATA'],
+    });
+
+    expect(messages[1].images).toEqual(['IMG1_DATA', 'IMG2_DATA']);
+    expect(messages[1].content).toContain('Compare image 1 and image 2: find the bug in the second image.');
+  });
+
+  it('auto-derives prompt when multiple images are attached without custom question', () => {
+    const messages = buildChatMessages({
+      systemPrompt: 'Help concisely.',
+      documents: [],
+      transcripts: [],
+      question: '',
+      images: ['data:image/png;base64,IMG1', 'data:image/png;base64,IMG2', 'data:image/png;base64,IMG3'],
+    });
+
+    expect(messages[1].images).toHaveLength(3);
+    expect(messages[1].content).toContain('Analyze the attached 3 images directly');
+  });
+
   it('truncates long transcript history to stay within character budget', () => {
     const longTranscripts: TranscriptEntry[] = Array.from({ length: 40 }, (_, i) => ({
       id: `t-${i}`,

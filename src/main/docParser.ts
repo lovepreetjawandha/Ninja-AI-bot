@@ -1,10 +1,25 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import mammoth from 'mammoth';
 
+function resolveTempDir(): string {
+  const envDir = process.env.NINJA_DATA_DIR?.trim();
+  if (envDir && envDir.length > 0) {
+    return path.join(envDir, 'tmp');
+  }
+  const defaultDataDir = path.resolve(process.cwd(), 'data', 'tmp');
+  if (fs.existsSync(path.dirname(defaultDataDir))) {
+    return defaultDataDir;
+  }
+  return path.join(os.tmpdir(), 'ninja-ai-tmp');
+}
+
 export function stripRtf(rtf: string): string {
-  let text = rtf.replace(/\{\\\*?[^{}]+?\}/g, '');
+  // Strip RTF destination groups and metadata tables
+  let text = rtf.replace(/\{\\\*(?:[^{}]|\\{[^{}]*\\})*\}/g, '');
+  text = text.replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|header|footer)[^{}]*?\}/gi, '');
   text = text.replace(/\\par[d]?\b/gi, '\n');
   text = text.replace(/\\line\b/gi, '\n');
   text = text.replace(/\\tab\b/gi, '\t');
@@ -56,8 +71,15 @@ export function extractLegacyDocText(buffer: Buffer): string {
 
 export async function extractWithPython(
   filePath: string,
-  pythonPath = 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe',
+  pythonPath?: string,
 ): Promise<{ text: string; title: string }> {
+  const resolvedPython =
+    pythonPath && pythonPath.trim().length > 0
+      ? pythonPath
+      : process.platform === 'win32' && fs.existsSync('D:\\Ninja AI\\data\\venv\\Scripts\\python.exe')
+        ? 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe'
+        : 'python';
+
   const scriptPath = path.resolve(__dirname, '..', '..', 'python', 'doc_extractor.py');
   const targetScript = fs.existsSync(scriptPath)
     ? scriptPath
@@ -65,7 +87,7 @@ export async function extractWithPython(
 
   return new Promise((resolve, reject) => {
     execFile(
-      pythonPath,
+      resolvedPython,
       [targetScript, filePath],
       { timeout: 30000, maxBuffer: 10 * 1024 * 1024 },
       (err, stdout, stderr) => {
@@ -168,9 +190,10 @@ export async function parseDocumentBuffer(
   }
 
   if (ext === '.pdf' || ext === '.doc') {
-    const tempDir = path.join('D:\\Ninja AI\\data', 'temp');
+    const tempDir = resolveTempDir();
     await fs.promises.mkdir(tempDir, { recursive: true });
-    const tempFile = path.join(tempDir, `upload-${Date.now()}-${filename}`);
+    const safeFilename = path.basename(filename).replace(/[^a-zA-Z0-9._\- ]/g, '_');
+    const tempFile = path.join(tempDir, `upload-${Date.now()}-${safeFilename}`);
     await fs.promises.writeFile(tempFile, buffer);
     try {
       const res = await parseDocumentFile(tempFile, pythonPath);

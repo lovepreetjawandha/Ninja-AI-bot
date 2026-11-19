@@ -391,6 +391,11 @@ def transcribe_with_groq(
     base_url: Optional[str] = None,
 ) -> str:
     """Transcribe a 16kHz float32 audio segment via Groq Cloud Whisper API (whisper-large-v3-turbo)."""
+    import re
+    clean_key = re.sub(r"[\r\n]", "", str(api_key)).strip()
+    if not clean_key:
+        return ""
+
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -425,7 +430,7 @@ def transcribe_with_groq(
         url,
         data=body,
         headers={
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {clean_key}",
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "User-Agent": "NinjaAI/1.0",
         },

@@ -23,6 +23,7 @@ interface AppUIState {
   streamBuffers: Record<string, StreamBuffer>;
   selectedTurnIndex: number | null;
   pendingScreenshot: string | null;
+  attachedImages: string[];
   minimized: boolean;
 
   hydrate: () => Promise<void>;
@@ -31,6 +32,9 @@ interface AppUIState {
   setSttError: (error: string | null) => void;
   setAudioLevel: (level: AudioLevelEvent) => void;
   setPendingScreenshot: (dataUrl: string | null) => void;
+  addAttachedImage: (dataUrl: string) => void;
+  removeAttachedImage: (index: number) => void;
+  clearAttachedImages: () => void;
   setMinimized: (minimized: boolean) => void;
   setSelectedTurnIndex: (index: number | null) => void;
   handleStreamEvent: (event: OllamaStreamEvent) => void;
@@ -48,6 +52,7 @@ export const useAppStore = create<AppUIState>((set) => ({
   streamBuffers: {},
   selectedTurnIndex: null,
   pendingScreenshot: null,
+  attachedImages: [],
   minimized: false,
 
   hydrate: async () => {
@@ -68,7 +73,36 @@ export const useAppStore = create<AppUIState>((set) => ({
 
   setAudioLevel: (audioLevel) => set({ audioLevel }),
 
-  setPendingScreenshot: (pendingScreenshot) => set({ pendingScreenshot }),
+  setPendingScreenshot: (pendingScreenshot) =>
+    set((prev) => ({
+      pendingScreenshot,
+      attachedImages: pendingScreenshot
+        ? prev.attachedImages.includes(pendingScreenshot)
+          ? prev.attachedImages
+          : [...prev.attachedImages, pendingScreenshot]
+        : [],
+    })),
+
+  addAttachedImage: (dataUrl) =>
+    set((prev) => ({
+      attachedImages: [...prev.attachedImages, dataUrl],
+      pendingScreenshot: dataUrl,
+    })),
+
+  removeAttachedImage: (index) =>
+    set((prev) => {
+      const next = prev.attachedImages.filter((_, i) => i !== index);
+      return {
+        attachedImages: next,
+        pendingScreenshot: next[next.length - 1] ?? null,
+      };
+    }),
+
+  clearAttachedImages: () =>
+    set({
+      attachedImages: [],
+      pendingScreenshot: null,
+    }),
 
   setMinimized: (minimized) => set({ minimized }),
 

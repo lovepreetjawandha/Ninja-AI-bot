@@ -21,4 +21,17 @@ describe('diagnostics redaction', () => {
     expect(cleaned).toContain('gsk_[REDACTED]');
     expect(cleaned).toContain('sk-[REDACTED]');
   });
+
+  it('redacts specialized provider keys and url credentials', () => {
+    const raw = 'Config: {"apiKey": "secret123456789"} OpenRouter: sk-or-v1-0123456789abcdef0123456789 Anthropic: sk-ant-1234567890abcdef HuggingFace: hf_1234567890abcdef GitHub: ghp_1234567890abcdef URL: https://admin:password123@ollama.internal:11434';
+    const cleaned = redactSecretsFromText(raw);
+    expect(cleaned).not.toContain('secret123456789');
+    expect(cleaned).not.toContain('0123456789abcdef0123456789');
+    expect(cleaned).not.toContain('password123');
+    expect(cleaned).toContain('sk-or-[REDACTED]');
+    expect(cleaned).toContain('sk-ant-[REDACTED]');
+    expect(cleaned).toContain('hf_[REDACTED]');
+    expect(cleaned).toContain('ghp_[REDACTED]');
+    expect(cleaned).toContain('https://[USER]:[REDACTED]@ollama.internal:11434');
+  });
 });

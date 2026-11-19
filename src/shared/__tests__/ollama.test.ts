@@ -66,6 +66,13 @@ describe('ollama and openai-compatible client', () => {
       'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
       Authorization: 'Bearer test-cloud-key-123',
     });
+
+    // Strips dangerous CRLF characters from API key to prevent header injection
+    expect(buildOllamaHeaders({ ...baseSettings, mode: 'cloud', cloudApiKey: "test-key\r\nmalicious: header" })).toEqual({
+      'Content-Type': 'application/json',
+      'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
+      Authorization: 'Bearer test-keymalicious: header',
+    });
   });
 
   it('lists models from /api/tags and maps metadata for native Ollama', async () => {

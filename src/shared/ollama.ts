@@ -1,5 +1,65 @@
 import type { OllamaChatMessage, OllamaModelInfo, OllamaSettings } from './types';
 
+export interface ModelPreset {
+  id: string;
+  name: string;
+  speed: string;
+  badge: string;
+  category: 'groq' | 'local' | 'other';
+}
+
+export const RECOMMENDED_MEETING_MODELS: ModelPreset[] = [
+  {
+    id: 'qwen/qwen3.8-27b',
+    name: 'qwen/qwen3.8-27b',
+    speed: '95ms TTFT · 212ms Total (~709 tok/s)',
+    badge: '⚡ Ultra-Fast · Live Meetings',
+    category: 'groq',
+  },
+  {
+    id: 'openai/gpt-oss-20b',
+    name: 'openai/gpt-oss-20b',
+    speed: '651ms TTFT · 707ms Total (~1,339 tok/s)',
+    badge: '🚀 High Throughput',
+    category: 'groq',
+  },
+  {
+    id: 'openai/gpt-oss-120b',
+    name: 'openai/gpt-oss-120b',
+    speed: '892ms TTFT · 1.02s Total (~597 tok/s)',
+    badge: '🧠 Deep Reasoning & Code',
+    category: 'groq',
+  },
+  {
+    id: 'llama-3.3-70b-versatile',
+    name: 'llama-3.3-70b-versatile',
+    speed: '~280 tokens/sec',
+    badge: 'Groq Cloud 70B',
+    category: 'groq',
+  },
+  {
+    id: 'llama-3.1-8b-instant',
+    name: 'llama-3.1-8b-instant',
+    speed: '~600 tokens/sec',
+    badge: 'Groq Cloud 8B Instant',
+    category: 'groq',
+  },
+  {
+    id: 'qwen2.5:7b',
+    name: 'qwen2.5:7b',
+    speed: 'Hardware dependent',
+    badge: 'Local Ollama 7B',
+    category: 'local',
+  },
+  {
+    id: 'llama3.2',
+    name: 'llama3.2',
+    speed: 'Hardware dependent',
+    badge: 'Local Ollama 3B',
+    category: 'local',
+  },
+];
+
 export function resolveOllamaBaseUrl(
   settings: Pick<OllamaSettings, 'mode' | 'localBaseUrl' | 'cloudBaseUrl'>,
 ): string {
@@ -37,7 +97,7 @@ export function buildOllamaHeaders(
     'Content-Type': 'application/json',
     'User-Agent': 'NinjaAI/1.0 (Windows NT 10.0; Win64; x64)',
   };
-  const key = settings.cloudApiKey?.trim();
+  const key = settings.cloudApiKey?.replace(/[\r\n]/g, '').trim();
   if (settings.mode === 'cloud' && key && key.length > 0) {
     headers.Authorization = `Bearer ${key}`;
   }

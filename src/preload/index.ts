@@ -20,6 +20,7 @@ export interface AskRequestPayload {
   sessionId: string;
   question: string;
   screenshotDataUrl?: string;
+  images?: string[];
   useVisionModel?: boolean;
   autoTriggered?: boolean;
 }

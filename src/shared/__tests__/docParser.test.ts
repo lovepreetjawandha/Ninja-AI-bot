@@ -80,6 +80,17 @@ Led migration to AWS ECS resulting in 40% cost reduction.\\par
     expect(result.text).toBe('');
   });
 
+  it('extracts text from legacy binary Word doc buffers', () => {
+    // Generate a minimal mock buffer with UTF-16LE text stream
+    const str = 'Software Engineer Candidate Profile Summary';
+    const buf = Buffer.alloc(str.length * 2);
+    for (let i = 0; i < str.length; i++) {
+      buf.writeUInt16LE(str.charCodeAt(i), i * 2);
+    }
+    const extracted = extractLegacyDocText(buf);
+    expect(extracted).toContain('Software Engineer Candidate Profile Summary');
+  });
+
   it('extracts text from real DOCX, PDF, RTF, TXT, and MD files on disk', async () => {
     const docxResult = await parseDocumentFile(path.join(testDir, 'resume.docx'));
     expect(docxResult.title).toBe('resume');

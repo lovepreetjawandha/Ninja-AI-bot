@@ -5,13 +5,14 @@ import {
   ChevronRight,
   CornerDownLeft,
   EyeOff,
+  Image as ImageIcon,
   LayoutDashboard,
   Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   Minimize2,
-  MousePointerClick,
+  Paperclip,
   Sparkles,
   Square,
   Trash2,
@@ -32,14 +33,16 @@ export const OverlayApp: React.FC = () => {
     activeRequestId,
     streamBuffers,
     selectedTurnIndex,
-    pendingScreenshot,
+    attachedImages,
     minimized,
     hydrate,
     setStore,
     setSttStatus,
     setSttError,
     setAudioLevel,
-    setPendingScreenshot,
+    addAttachedImage,
+    removeAttachedImage,
+    clearAttachedImages,
     setMinimized,
     setSelectedTurnIndex,
     handleStreamEvent,
@@ -49,6 +52,7 @@ export const OverlayApp: React.FC = () => {
   const [prompt, setPrompt] = useState('');
   const [showTranscript, setShowTranscript] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -100,26 +104,72 @@ export const OverlayApp: React.FC = () => {
       if (!activeSess) return;
 
       const q = (customQuestion ?? prompt).trim();
-      const img = customScreenshot !== undefined ? customScreenshot : currentState.pendingScreenshot;
+      const allImgs =
+        customScreenshot !== undefined
+          ? customScreenshot
+            ? [customScreenshot]
+            : []
+          : currentState.attachedImages.length > 0
+            ? currentState.attachedImages
+            : currentState.pendingScreenshot
+              ? [currentState.pendingScreenshot]
+              : [];
 
       setPrompt('');
-      setPendingScreenshot(null);
+      clearAttachedImages();
       setSelectedTurnIndex(null);
 
       try {
         const result = await window.ninjaApi.ollama.ask({
           sessionId: activeSess.id,
           question: q,
-          screenshotDataUrl: img ?? undefined,
-          useVisionModel: Boolean(img),
+          screenshotDataUrl: allImgs[0],
+          images: allImgs,
+          useVisionModel: allImgs.length > 0,
         });
         setActiveRequestId(result.requestId);
       } catch (err) {
         setSttError(err instanceof Error ? err.message : String(err));
       }
     },
-    [prompt, setActiveRequestId, setPendingScreenshot, setSelectedTurnIndex, setSttError],
+    [prompt, setActiveRequestId, clearAttachedImages, setSelectedTurnIndex, setSttError],
   );
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            addAttachedImage(reader.result);
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+    e.target.value = '';
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (!file) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            addAttachedImage(reader.result);
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+  };
 
   useEffect(() => {
     void hydrate();
@@ -130,7 +180,7 @@ export const OverlayApp: React.FC = () => {
       window.ninjaApi.stt.onLevel((lvl) => setAudioLevel(lvl)),
       window.ninjaApi.stt.onError((msg) => setSttError(msg)),
       window.ninjaApi.screen.onCaptured((dataUrl) => {
-        setPendingScreenshot(dataUrl);
+        addAttachedImage(dataUrl);
         inputRef.current?.focus();
       }),
       window.ninjaApi.window.onCommand((cmd) => {
@@ -170,7 +220,6 @@ export const OverlayApp: React.FC = () => {
     hydrate,
     setAudioLevel,
     setMinimized,
-    setPendingScreenshot,
     setSelectedTurnIndex,
     setStore,
     setSttError,
@@ -213,6 +262,13 @@ export const OverlayApp: React.FC = () => {
         ...store.settings.session,
         chatMode: chatMode === 'copilot' ? 'chat' : 'copilot',
       },
+    });
+  };
+
+  const handleModelChange = (newModel: string) => {
+    if (!store) return;
+    void window.ninjaApi.store.updateSettings({
+      ollama: { ...store.settings.ollama, chatModel: newModel },
     });
   };
 
@@ -326,9 +382,31 @@ export const OverlayApp: React.FC = () => {
           />
           <span className="text-[13px] font-medium text-zinc-100 shrink-0">Ninja AI</span>
           {ollama && (
-            <span className="truncate rounded-md border border-white/8 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
-              {ollama.mode === 'cloud' ? 'Cloud' : 'Local'} · {pendingScreenshot ? ollama.visionModel : ollama.chatModel}
-            </span>
+            <div className="app-no-drag relative flex items-center min-w-0">
+              <select
+                value={ollama.chatModel}
+                onChange={(e) => handleModelChange(e.target.value)}
+                className="h-6 rounded border border-white/10 bg-[#17181c] px-2 py-0 font-mono text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-pointer max-w-[210px] truncate transition-colors"
+                title={`Active Chat Model: ${ollama.chatModel} · Click to switch model in real-time`}
+              >
+                <optgroup label="⚡ Groq Ultra-Fast (Live Meetings)">
+                  <option value="qwen/qwen3.8-27b">⚡ qwen/qwen3.8-27b (95ms · Fastest)</option>
+                  <option value="openai/gpt-oss-20b">🚀 openai/gpt-oss-20b (651ms · High Speed)</option>
+                  <option value="openai/gpt-oss-120b">🧠 openai/gpt-oss-120b (892ms · Deep)</option>
+                </optgroup>
+                <optgroup label="Cloud & Local Models">
+                  <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
+                  <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+                  <option value="qwen2.5:7b">qwen2.5:7b (Local)</option>
+                  <option value="llama3.2">llama3.2 (Local)</option>
+                </optgroup>
+                {!['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen2.5:7b', 'llama3.2'].includes(ollama.chatModel) && (
+                  <optgroup label="Custom Configured">
+                    <option value={ollama.chatModel}>{ollama.chatModel}</option>
+                  </optgroup>
+                )}
+              </select>
+            </div>
           )}
         </div>
 
@@ -533,12 +611,23 @@ export const OverlayApp: React.FC = () => {
                         {t.durationMs !== undefined ? ` · ${(t.durationMs / 1000).toFixed(1)}s` : ''}
                       </span>
                     </div>
-                    {t.screenshotDataUrl && (
-                      <img
-                        src={t.screenshotDataUrl}
-                        alt="Captured context"
-                        className="max-h-28 rounded-lg border border-white/10 object-contain bg-black/40"
-                      />
+                    {((t.images && t.images.length > 0) || t.screenshotDataUrl) && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {(t.images && t.images.length > 0 ? t.images : [t.screenshotDataUrl!]).map(
+                          (imgUrl, imgIdx) => (
+                            <div key={imgIdx} className="relative group">
+                              <img
+                                src={imgUrl}
+                                alt={`Captured context #${imgIdx + 1}`}
+                                className="h-20 w-auto max-w-[140px] rounded-lg border border-white/10 object-cover bg-black/40"
+                              />
+                              <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 py-0.5 text-[9px] font-mono text-zinc-300">
+                                #{imgIdx + 1}
+                              </span>
+                            </div>
+                          ),
+                        )}
+                      </div>
                     )}
                     {t.status === 'error' ? (
                       <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-2.5 text-xs text-red-200 select-text">
@@ -601,12 +690,24 @@ export const OverlayApp: React.FC = () => {
                 </div>
               </div>
 
-              {currentTurn.screenshotDataUrl && (
-                <img
-                  src={currentTurn.screenshotDataUrl}
-                  alt="Captured context"
-                  className="max-h-32 rounded-lg border border-white/10 object-contain bg-black/40"
-                />
+              {((currentTurn.images && currentTurn.images.length > 0) || currentTurn.screenshotDataUrl) && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {(currentTurn.images && currentTurn.images.length > 0
+                    ? currentTurn.images
+                    : [currentTurn.screenshotDataUrl!]
+                  ).map((imgUrl, imgIdx) => (
+                    <div key={imgIdx} className="relative group">
+                      <img
+                        src={imgUrl}
+                        alt={`Captured context #${imgIdx + 1}`}
+                        className="h-24 w-auto max-w-[180px] rounded-lg border border-white/10 object-cover bg-black/40"
+                      />
+                      <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 py-0.5 text-[9px] font-mono text-zinc-300">
+                        #{imgIdx + 1}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
 
               {currentTurn.status === 'error' ? (
@@ -661,34 +762,82 @@ export const OverlayApp: React.FC = () => {
 
       {/* Prompt Composer Footer */}
       <footer className="shrink-0 border-t border-white/8 bg-[#141518] p-3">
-        {pendingScreenshot && (
-          <div className="mb-2 flex items-center justify-between rounded-lg border border-white/10 bg-[#17181c] p-1.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <img
-                src={pendingScreenshot}
-                alt="Screenshot preview"
-                className="h-10 w-16 rounded border border-white/10 object-cover"
-              />
-              <span className="truncate text-xs text-zinc-300">
-                Screenshot attached · uses {ollama?.visionModel || ollama?.chatModel}
+        {/* Hidden file input for uploading images */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleFileInputChange}
+          className="hidden"
+        />
+
+        {attachedImages.length > 0 && (
+          <div className="mb-2 rounded-lg border border-white/10 bg-[#17181c] p-2 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-zinc-400">
+              <span className="font-medium text-zinc-300 flex items-center gap-1.5">
+                <ImageIcon className="h-3.5 w-3.5 text-blue-400" />
+                {attachedImages.length} image{attachedImages.length > 1 ? 's' : ''} attached · Routed to {ollama?.visionModel || 'vision model'}
               </span>
+              <button
+                type="button"
+                onClick={clearAttachedImages}
+                className="text-[10px] text-zinc-500 hover:text-red-400 transition-colors"
+              >
+                Clear all
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setPendingScreenshot(null)}
-              className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-2 overflow-x-auto py-1">
+              {attachedImages.map((img, idx) => (
+                <div key={idx} className="relative group shrink-0">
+                  <img
+                    src={img}
+                    alt={`Attachment #${idx + 1}`}
+                    className="h-12 w-16 rounded border border-white/15 object-cover bg-black/40"
+                  />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 text-[9px] font-mono text-zinc-200">
+                    #{idx + 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachedImage(idx)}
+                    title="Remove image"
+                    className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white opacity-80 group-hover:opacity-100 hover:scale-110 transition-all shadow"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-1.5">
+          <div className="flex items-center gap-1 mb-0.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach images (supports multiple) or paste with Ctrl+V"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void window.ninjaApi.screen.openSnip()}
+              title="Snip screen area (Ctrl+Shift+S) - snip multiple times to add more"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#17181c] text-zinc-400 hover:border-white/25 hover:text-zinc-100 transition-colors"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
           <textarea
             ref={inputRef}
             rows={1}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -696,9 +845,11 @@ export const OverlayApp: React.FC = () => {
               }
             }}
             placeholder={
-              chatMode === 'chat'
-                ? 'Continue conversation thread...'
-                : 'Ask anything, or press Ctrl+Enter to answer the live transcript'
+              attachedImages.length > 0
+                ? `Ask about image ${attachedImages.map((_, i) => `#${i + 1}`).join(', ')}... (or press Enter to analyze)`
+                : chatMode === 'chat'
+                  ? 'Continue conversation thread, paste image (Ctrl+V)...'
+                  : 'Ask anything, paste image (Ctrl+V), or press Ctrl+Enter to answer'
             }
             className="max-h-24 min-h-[36px] flex-1 resize-none rounded-lg border border-white/10 bg-[#17181c] px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-white/25"
           />

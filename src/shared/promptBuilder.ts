@@ -21,6 +21,7 @@ export interface BuildChatMessagesInput {
   transcripts: TranscriptEntry[];
   question: string;
   screenshotDataUrl?: string;
+  images?: string[];
   previousTurns?: QATurn[];
   chatMode?: 'copilot' | 'chat';
   maxTranscriptChars?: number;
@@ -93,11 +94,25 @@ export function buildChatMessages(input: BuildChatMessagesInput): OllamaChatMess
     userParts.push(`Live conversation transcript:\n${transcriptBlock}`);
   }
 
+  const allImages: string[] = [];
+  if (Array.isArray(input.images)) {
+    for (const img of input.images) {
+      if (img && typeof img === 'string') allImages.push(img);
+    }
+  }
+  if (input.screenshotDataUrl && !allImages.includes(input.screenshotDataUrl)) {
+    allImages.push(input.screenshotDataUrl);
+  }
+
   if (trimmedQuestion) {
     userParts.push(`Request:\n${trimmedQuestion}`);
-  } else if (input.screenshotDataUrl) {
+  } else if (allImages.length === 1) {
     userParts.push(
       'Analyze the attached screenshot directly. Identify the question, code, or problem shown and provide a clear, concise, structured solution.',
+    );
+  } else if (allImages.length > 1) {
+    userParts.push(
+      `Analyze the attached ${allImages.length} images directly. Identify the question, architecture, code, or problem shown across the images and provide a clear, concise, structured solution.`,
     );
   } else if (transcriptBlock) {
     userParts.push(
@@ -112,8 +127,8 @@ export function buildChatMessages(input: BuildChatMessagesInput): OllamaChatMess
     content: userParts.join('\n\n'),
   };
 
-  if (input.screenshotDataUrl) {
-    userMessage.images = [stripDataUrlPrefix(input.screenshotDataUrl)];
+  if (allImages.length > 0) {
+    userMessage.images = allImages.map(stripDataUrlPrefix);
   }
 
   messages.push(userMessage);

@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:smoke": "electron scripts/smoke-test.cjs",
+    "test:stress": "node scripts/pentest-and-stress.cjs",
     "test:python": "python -m unittest discover -s python -p \"test_*.py\" -v"
   },
   "dependencies": {

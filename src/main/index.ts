@@ -9,11 +9,12 @@ import {
   Menu,
   nativeImage,
   screen,
+  session,
   shell,
   Tray,
 } from 'electron';
 import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
-import { sanitizeSettingsForExport } from '../shared/diagnostics';
+import { redactSecretsFromText, sanitizeSettingsForExport } from '../shared/diagnostics';
 import { listOllamaModels, streamOllamaChat } from '../shared/ollama';
 import { buildChatMessages, buildSessionReportMessages } from '../shared/promptBuilder';
 import { DEFAULT_SHORTCUTS, isValidAccelerator } from '../shared/shortcuts';
@@ -132,7 +133,7 @@ function createOverlayWindow(): BrowserWindow {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -192,7 +193,7 @@ function createDashboardWindow(): BrowserWindow {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -260,7 +261,7 @@ async function openRegionSnip(): Promise<void> {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -327,14 +328,27 @@ function executeOllamaAsk(payload: {
   sessionId: string;
   question: string;
   screenshotDataUrl?: string;
+  images?: string[];
   useVisionModel?: boolean;
   autoTriggered?: boolean;
 }): { requestId: string; turn: QATurn } {
   const state = storeManager.getState();
   const session = state.sessions.find((s) => s.id === payload.sessionId) ?? state.sessions[0];
   const ollamaSettings = state.settings.ollama;
+
+  const allImages: string[] = [];
+  if (Array.isArray(payload.images)) {
+    for (const img of payload.images) {
+      if (img && typeof img === 'string') allImages.push(img);
+    }
+  }
+  if (payload.screenshotDataUrl && !allImages.includes(payload.screenshotDataUrl)) {
+    allImages.push(payload.screenshotDataUrl);
+  }
+
+  const hasImages = allImages.length > 0;
   const model =
-    payload.screenshotDataUrl || payload.useVisionModel
+    hasImages || payload.useVisionModel
       ? ollamaSettings.visionModel || ollamaSettings.chatModel
       : ollamaSettings.chatModel;
 
@@ -346,7 +360,8 @@ function executeOllamaAsk(payload: {
     thinking: '',
     model,
     mode: ollamaSettings.mode,
-    screenshotDataUrl: payload.screenshotDataUrl,
+    screenshotDataUrl: allImages[0],
+    images: allImages,
     createdAt: Date.now(),
     status: 'streaming',
     autoTriggered: payload.autoTriggered,
@@ -365,7 +380,8 @@ function executeOllamaAsk(payload: {
     documents: state.documents,
     transcripts: session.transcripts,
     question: payload.question,
-    screenshotDataUrl: payload.screenshotDataUrl,
+    screenshotDataUrl: allImages[0],
+    images: allImages,
     previousTurns: session.turns,
     chatMode: state.settings.session.chatMode,
   });
@@ -680,7 +696,7 @@ function registerIpcHandlers(): void {
       nodeVersion: process.versions.node,
       storagePaths,
       settings: sanitizeSettingsForExport(storeManager.getState().settings),
-      recentLogs: logger.getRecentLines(),
+      recentLogs: logger.getRecentLines().map(redactSecretsFromText),
     };
     fs.writeFileSync(saveRes.filePath, JSON.stringify(bundle, null, 2), 'utf-8');
     return saveRes.filePath;
@@ -1136,11 +1152,21 @@ if (!gotLock) {
     storeManager = new LocalStoreManager(storagePaths.storeFile, logger);
     storeManager.subscribe((next: PersistedStore) => broadcast('store:changed', next));
 
-    // Harden web contents against unauthorized window opens and navigation
+    // Restrict unsolicited permissions (geolocation, camera, web media, notifications, etc.)
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false);
+    });
+
+    // Harden web contents against unauthorized window opens, navigation, and webview attachment
     app.on('web-contents-created', (_event, contents) => {
       contents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith('https:') || url.startsWith('http:')) {
-          void shell.openExternal(url);
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            void shell.openExternal(url);
+          }
+        } catch {
+          // ignore malformed URLs
         }
         return { action: 'deny' };
       });
@@ -1148,13 +1174,22 @@ if (!gotLock) {
         if (DEV_SERVER_URL && navigationUrl.startsWith(DEV_SERVER_URL)) {
           return;
         }
-        if (navigationUrl.startsWith('file:')) {
+        const appHtmlUrl = 'file://' + path.join(__dirname, '..', 'renderer', 'index.html').replace(/\\/g, '/');
+        if (navigationUrl === appHtmlUrl || navigationUrl.startsWith(appHtmlUrl + '?')) {
           return;
         }
         event.preventDefault();
-        if (navigationUrl.startsWith('https:') || navigationUrl.startsWith('http:')) {
-          void shell.openExternal(navigationUrl);
+        try {
+          const parsed = new URL(navigationUrl);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            void shell.openExternal(navigationUrl);
+          }
+        } catch {
+          // ignore malformed URLs
         }
+      });
+      contents.on('will-attach-webview', (event) => {
+        event.preventDefault();
       });
     });
 

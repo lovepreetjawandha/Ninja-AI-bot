@@ -446,13 +446,13 @@ export const DashboardApp: React.FC = () => {
                         onClick={() =>
                           updateOllama({
                             cloudBaseUrl: 'https://api.groq.com/openai/v1',
-                            chatModel: 'llama-3.3-70b-versatile',
-                            visionModel: 'llama-3.2-11b-vision-preview',
+                            chatModel: 'qwen/qwen3.8-27b',
+                            visionModel: 'openai/gpt-oss-20b',
                           })
                         }
                         className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
                       >
-                        ⚡ Groq (Free · ~500 tok/s)
+                        ⚡ Groq (Fastest 95ms · ~709 tok/s)
                       </button>
                       <button
                         type="button"
@@ -530,25 +530,114 @@ export const DashboardApp: React.FC = () => {
                 )}
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">Chat model</label>
-                    <input
-                      list="ollama-models-datalist"
-                      value={ollama.chatModel}
-                      onChange={(e) => updateOllama({ chatModel: e.target.value })}
-                      placeholder="e.g. llama3.2, qwen3:8b, gpt-oss:120b-cloud"
-                      className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] px-3 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
-                    />
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-zinc-300">Chat model</label>
+                      <span className="text-[11px] text-emerald-400 font-mono">
+                        Active: {ollama.chatModel}
+                      </span>
+                    </div>
+
+                    <div>
+                      <select
+                        value={ollama.chatModel}
+                        onChange={(e) => updateOllama({ chatModel: e.target.value })}
+                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-pointer"
+                        title="Select active model — updates immediately across HUD & Dashboard"
+                      >
+                        <optgroup label="⚡ Groq Ultra-Fast (Live Meetings & Speed Tiers)">
+                          <option value="qwen/qwen3.8-27b">
+                            ⚡ qwen/qwen3.8-27b — 95ms TTFT · 212ms Total · 709 tok/s (Fastest)
+                          </option>
+                          <option value="openai/gpt-oss-20b">
+                            🚀 openai/gpt-oss-20b — 651ms TTFT · 707ms Total · 1,339 tok/s (High Speed)
+                          </option>
+                          <option value="openai/gpt-oss-120b">
+                            🧠 openai/gpt-oss-120b — 892ms TTFT · 1.02s Total (Deep Reasoning)
+                          </option>
+                        </optgroup>
+                        <optgroup label="Popular Cloud & Local Models">
+                          <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Groq Cloud)</option>
+                          <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (Groq Cloud Instant)</option>
+                          <option value="qwen2.5:7b">qwen2.5:7b (Local Ollama 7B)</option>
+                          <option value="llama3.2">llama3.2 (Local Ollama 3B)</option>
+                        </optgroup>
+                        {models.length > 0 && (
+                          <optgroup label="Detected On Your Endpoint">
+                            {models
+                              .filter(
+                                (m) =>
+                                  ![
+                                    'qwen/qwen3.8-27b',
+                                    'openai/gpt-oss-20b',
+                                    'openai/gpt-oss-120b',
+                                    'llama-3.3-70b-versatile',
+                                    'llama-3.1-8b-instant',
+                                    'qwen2.5:7b',
+                                    'llama3.2',
+                                  ].includes(m.name),
+                              )
+                              .map((m) => (
+                                <option key={m.name} value={m.name}>
+                                  {m.name}
+                                </option>
+                              ))}
+                          </optgroup>
+                        )}
+                        {!['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen2.5:7b', 'llama3.2', ...models.map((m) => m.name)].includes(ollama.chatModel) && (
+                          <optgroup label="Custom Configured">
+                            <option value={ollama.chatModel}>{ollama.chatModel}</option>
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-zinc-500 shrink-0">Custom model:</span>
+                      <input
+                        list="ollama-models-datalist"
+                        value={ollama.chatModel}
+                        onChange={(e) => updateOllama({ chatModel: e.target.value })}
+                        placeholder="e.g. qwen/qwen3.8-27b or custom model"
+                        className="h-7 w-full rounded border border-white/10 bg-[#111214] px-2 font-mono text-[11px] text-zinc-300 outline-none focus:border-white/25"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">Vision model (for screenshots)</label>
-                    <input
-                      list="ollama-models-datalist"
-                      value={ollama.visionModel}
-                      onChange={(e) => updateOllama({ visionModel: e.target.value })}
-                      placeholder="e.g. qwen2.5vl, llama3.2-vision, gemma3"
-                      className="h-9 w-full rounded-lg border border-white/10 bg-[#111214] px-3 font-mono text-xs text-zinc-100 outline-none focus:border-white/25"
-                    />
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-zinc-300">Vision model (for screenshots)</label>
+                      <span className="text-[11px] text-cyan-400 font-mono">
+                        Active: {ollama.visionModel}
+                      </span>
+                    </div>
+
+                    <div>
+                      <select
+                        value={ollama.visionModel}
+                        onChange={(e) => updateOllama({ visionModel: e.target.value })}
+                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-cyan-500/50 cursor-pointer"
+                      >
+                        <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Groq Multi-modal/Vision)</option>
+                        <option value="qwen2.5vl">qwen2.5vl (Local Ollama Vision)</option>
+                        <option value="llama-3.2-11b-vision-preview">llama-3.2-11b-vision-preview (Groq)</option>
+                        <option value="gemma4:31b">gemma4:31b (Ollama Cloud)</option>
+                        {!['openai/gpt-oss-20b', 'qwen2.5vl', 'llama-3.2-11b-vision-preview', 'gemma4:31b'].includes(ollama.visionModel) && (
+                          <option value={ollama.visionModel}>{ollama.visionModel} (Custom)</option>
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-zinc-500 shrink-0">Custom vision:</span>
+                      <input
+                        list="ollama-models-datalist"
+                        value={ollama.visionModel}
+                        onChange={(e) => updateOllama({ visionModel: e.target.value })}
+                        placeholder="e.g. qwen2.5vl, llama-3.2-11b-vision-preview"
+                        className="h-7 w-full rounded border border-white/10 bg-[#111214] px-2 font-mono text-[11px] text-zinc-300 outline-none focus:border-white/25"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1208,6 +1297,25 @@ export const DashboardApp: React.FC = () => {
                                   {turn.model} · {turn.mode}
                                 </span>
                               </div>
+                              {((turn.images && turn.images.length > 0) || turn.screenshotDataUrl) && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {(turn.images && turn.images.length > 0
+                                    ? turn.images
+                                    : [turn.screenshotDataUrl!]
+                                  ).map((imgUrl, imgIdx) => (
+                                    <div key={imgIdx} className="relative group">
+                                      <img
+                                        src={imgUrl}
+                                        alt={`Turn context #${imgIdx + 1}`}
+                                        className="h-16 w-auto max-w-[120px] rounded border border-white/10 object-cover bg-black/40"
+                                      />
+                                      <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 text-[9px] font-mono text-zinc-300">
+                                        #{imgIdx + 1}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                               <MarkdownView content={turn.answer || turn.errorMessage || ''} thinking={turn.thinking} />
                             </div>
                           ))}

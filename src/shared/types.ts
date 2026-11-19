@@ -90,6 +90,7 @@ export interface QATurn {
   model: string;
   mode: OllamaMode;
   screenshotDataUrl?: string;
+  images?: string[];
   createdAt: number;
   durationMs?: number;
   status: 'streaming' | 'done' | 'error' | 'aborted';

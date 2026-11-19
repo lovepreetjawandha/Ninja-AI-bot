@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
+  Crop,
   EyeOff,
   Image as ImageIcon,
   LayoutDashboard,
@@ -27,6 +28,7 @@ import {
 import { formatAcceleratorForDisplay } from '../../shared/shortcuts';
 import { getActiveSession, getResolvedTurn, useAppStore } from '../store/useAppStore';
 import { MarkdownView } from './MarkdownView';
+import { ImageCropperModal } from './ImageCropperModal';
 
 interface ModelOption {
   id: string;
@@ -234,6 +236,7 @@ export const OverlayApp: React.FC = () => {
   const winSettings = store?.settings.window;
   const chatMode = sessionBehavior?.chatMode ?? 'copilot';
   const autoAnswer = sessionBehavior?.autoAnswer ?? false;
+  const [cropperImageSrc, setCropperImageSrc] = useState<string | null>(null);
 
   const triggerAsk = useCallback(
     async (customQuestion?: string, customScreenshot?: string | null, customImages?: string[]) => {
@@ -329,6 +332,9 @@ export const OverlayApp: React.FC = () => {
       window.ninjaApi.screen.onCaptured((dataUrl) => {
         addAttachedImage(dataUrl);
         inputRef.current?.focus();
+      }),
+      window.ninjaApi.screen.onOpenCropper((dataUrl) => {
+        setCropperImageSrc(dataUrl);
       }),
       window.ninjaApi.window.onCommand((cmd) => {
         if (cmd === 'answer') {
@@ -939,6 +945,14 @@ export const OverlayApp: React.FC = () => {
                   </span>
                   <button
                     type="button"
+                    onClick={() => setCropperImageSrc(img)}
+                    className="absolute -bottom-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white opacity-80 group-hover:opacity-100 hover:scale-110 transition-all shadow cursor-default"
+                    title="Crop region"
+                  >
+                    <Crop className="h-2.5 w-2.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => removeAttachedImage(idx)}
                     className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white opacity-80 group-hover:opacity-100 hover:scale-110 transition-all shadow cursor-default"
                   >
@@ -1013,6 +1027,27 @@ export const OverlayApp: React.FC = () => {
           )}
         </div>
       </footer>
+
+      {cropperImageSrc && (
+        <ImageCropperModal
+          imageSrc={cropperImageSrc}
+          onCropComplete={(cropped) => {
+            setCropperImageSrc(null);
+            addAttachedImage(cropped);
+            inputRef.current?.focus();
+          }}
+          onUseFull={() => {
+            const src = cropperImageSrc;
+            setCropperImageSrc(null);
+            addAttachedImage(src);
+            inputRef.current?.focus();
+          }}
+          onCancel={() => {
+            setCropperImageSrc(null);
+            inputRef.current?.focus();
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -92,7 +92,9 @@ export interface NinjaApi {
     getSnipBackground: () => Promise<string | null>;
     completeSnip: (bounds: SnipCropBounds | null) => Promise<void>;
     cancelSnip: () => Promise<void>;
+    cropDataUrl: (dataUrl: string, bounds: SnipCropBounds) => Promise<string>;
     onCaptured: (cb: (dataUrl: string) => void) => () => void;
+    onOpenCropper: (cb: (dataUrl: string) => void) => () => void;
   };
   stt: {
     checkEnvironment: () => Promise<SttEnvironmentStatus>;
@@ -183,7 +185,9 @@ const api: NinjaApi = {
     getSnipBackground: () => ipcRenderer.invoke('screen:get-snip-background'),
     completeSnip: (bounds) => ipcRenderer.invoke('screen:complete-snip', bounds),
     cancelSnip: () => ipcRenderer.invoke('screen:cancel-snip'),
+    cropDataUrl: (dataUrl, bounds) => ipcRenderer.invoke('screen:crop-data-url', dataUrl, bounds),
     onCaptured: (cb) => subscribe('screen:captured', cb),
+    onOpenCropper: (cb) => subscribe('screen:open-cropper', cb),
   },
   stt: {
     checkEnvironment: () => ipcRenderer.invoke('stt:check-env'),

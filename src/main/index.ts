@@ -6,10 +6,12 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  Menu,
   nativeImage,
   screen,
   session,
   shell,
+  Tray,
 } from 'electron';
 import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
 import { accumulateTranscript } from '../shared/transcriptAccumulator';
@@ -66,7 +68,22 @@ const isDev = Boolean(DEV_SERVER_URL);
 let overlayWin: BrowserWindow | null = null;
 let dashboardWin: BrowserWindow | null = null;
 let snipWin: BrowserWindow | null = null;
+let hiddenOwnerWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let isAppQuitting = false;
+
+function getHiddenOwner(): BrowserWindow {
+  if (!hiddenOwnerWin || hiddenOwnerWin.isDestroyed()) {
+    hiddenOwnerWin = new BrowserWindow({
+      show: false,
+      width: 0,
+      height: 0,
+      skipTaskbar: true,
+      frame: false,
+    });
+  }
+  return hiddenOwnerWin;
+}
 
 let pendingSnipBackground: string | null = null;
 let savedExpandedBounds: Electron.Rectangle | null = null;
@@ -207,9 +224,9 @@ function createOverlayWindow(): BrowserWindow {
   const x = Math.round(display.workArea.x + display.workArea.width - width - 24);
   const y = Math.round(display.workArea.y + 24);
   const winSettings = storeManager.getState().settings.window;
-  const hideTaskbar = winSettings.hideFromTaskbar !== false;
 
   overlayWin = new BrowserWindow({
+    parent: getHiddenOwner(),
     x,
     y,
     width,
@@ -220,7 +237,7 @@ function createOverlayWindow(): BrowserWindow {
     transparent: true,
     backgroundColor: '#00000000',
     alwaysOnTop: winSettings.alwaysOnTop,
-    skipTaskbar: hideTaskbar,
+    skipTaskbar: true,
     resizable: true,
     hasShadow: true,
     icon: getAppIcon(),
@@ -236,7 +253,7 @@ function createOverlayWindow(): BrowserWindow {
 
   overlayWin.setOpacity(Math.max(0.35, Math.min(1, winSettings.opacity)));
   overlayWin.setContentProtection(winSettings.contentProtection !== false);
-  overlayWin.setSkipTaskbar(hideTaskbar);
+  overlayWin.setSkipTaskbar(true);
   if (winSettings.alwaysOnTop) {
     overlayWin.setAlwaysOnTop(true, 'floating');
   }
@@ -246,20 +263,16 @@ function createOverlayWindow(): BrowserWindow {
 
   overlayWin.once('ready-to-show', () => {
     logger.info('Window', 'Overlay ready-to-show triggered, showing window');
+    overlayWin?.setSkipTaskbar(true);
     overlayWin?.show();
     overlayWin?.focus();
-    if (hideTaskbar) {
-      overlayWin?.setSkipTaskbar(true);
-    }
   });
   setTimeout(() => {
     if (overlayWin && !overlayWin.isDestroyed() && !overlayWin.isVisible()) {
       logger.info('Window', 'Fallback: showing overlay window');
+      overlayWin.setSkipTaskbar(true);
       overlayWin.show();
       overlayWin.focus();
-      if (hideTaskbar) {
-        overlayWin.setSkipTaskbar(true);
-      }
     }
   }, 1000);
 
@@ -280,6 +293,7 @@ function createOverlayWindow(): BrowserWindow {
 function createDashboardWindow(): BrowserWindow {
   if (dashboardWin && !dashboardWin.isDestroyed()) {
     if (dashboardWin.isMinimized()) dashboardWin.restore();
+    dashboardWin.setSkipTaskbar(true);
     dashboardWin.show();
     dashboardWin.focus();
     return dashboardWin;
@@ -289,9 +303,8 @@ function createDashboardWindow(): BrowserWindow {
   const width = Math.min(1140, Math.max(880, display.workArea.width - 60));
   const height = Math.min(740, Math.max(540, display.workArea.height - 60));
 
-  const winSettings = storeManager.getState().settings.window;
-  const hideTaskbar = winSettings.hideFromTaskbar !== false;
   dashboardWin = new BrowserWindow({
+    parent: getHiddenOwner(),
     width,
     height,
     minWidth: 880,
@@ -299,8 +312,8 @@ function createDashboardWindow(): BrowserWindow {
     center: true,
     backgroundColor: '#111214',
     autoHideMenuBar: true,
-    show: true,
-    skipTaskbar: hideTaskbar,
+    show: false,
+    skipTaskbar: true,
     icon: getAppIcon(),
     title: 'Ninja AI — Workspace',
     webPreferences: {
@@ -312,10 +325,28 @@ function createDashboardWindow(): BrowserWindow {
     },
   });
 
-  // Default is false so Windows DWM never blacks out the dashboard or screenshot captures
-  dashboardWin.setContentProtection(Boolean(winSettings.hideDashboardFromScreenCapture));
-  dashboardWin.setSkipTaskbar(hideTaskbar);
+  // Explicitly NEVER call setContentProtection(true) on dashboardWin.
+  // Content protection causes Windows DWM to paint a massive solid black box over the entire
+  // window during Google Meet screen sharing and screenshots.
+  dashboardWin.setContentProtection(false);
+  dashboardWin.setSkipTaskbar(true);
   loadWindowRoute(dashboardWin, 'dashboard');
+
+  dashboardWin.once('ready-to-show', () => {
+    logger.info('Window', 'Dashboard ready-to-show triggered, showing window');
+    dashboardWin?.setSkipTaskbar(true);
+    dashboardWin?.show();
+    dashboardWin?.focus();
+  });
+
+  setTimeout(() => {
+    if (dashboardWin && !dashboardWin.isDestroyed() && !dashboardWin.isVisible()) {
+      logger.info('Window', 'Fallback: showing dashboard window');
+      dashboardWin.setSkipTaskbar(true);
+      dashboardWin.show();
+      dashboardWin.focus();
+    }
+  }, 1200);
 
   dashboardWin.on('minimize', () => {
     dashboardWin?.hide();
@@ -345,12 +376,69 @@ function toggleDashboardVisibility(): void {
     dashboardWin.hide();
   } else {
     if (dashboardWin.isMinimized()) dashboardWin.restore();
+    dashboardWin.setSkipTaskbar(true);
     dashboardWin.show();
     dashboardWin.focus();
-    const hideTaskbar = storeManager.getState().settings.window.hideFromTaskbar !== false;
-    if (hideTaskbar) {
-      dashboardWin.setSkipTaskbar(true);
-    }
+  }
+}
+
+function setupTray(): void {
+  if (tray && !tray.isDestroyed()) return;
+  try {
+    tray = new Tray(getAppIcon());
+    tray.setToolTip('Ninja AI');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Show / Hide Overlay (Ctrl+\\)',
+        click: () => toggleOverlayVisibility(),
+      },
+      {
+        label: 'Open Workspace Dashboard (Ctrl+Shift+D)',
+        click: () => toggleDashboardVisibility(),
+      },
+      { type: 'separator' },
+      {
+        label: 'Capture Screen Region (Ctrl+Shift+S)',
+        click: () => void openRegionSnip(),
+      },
+      {
+        label: 'Toggle Audio Listening (Ctrl+Shift+A)',
+        click: () => {
+          const state = storeManager.getState();
+          sidecar.start(state.settings.stt, {
+            cloudApiKey: state.settings.ollama.cloudApiKey,
+            cloudBaseUrl: state.settings.ollama.cloudBaseUrl,
+          });
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Ninja AI',
+        click: () => {
+          isAppQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (!overlayWin || overlayWin.isDestroyed()) {
+        createOverlayWindow();
+        return;
+      }
+      if (!overlayWin.isVisible()) {
+        overlayWin.show();
+        if (isOverlayMinimized) setOverlayMinimizedState(false);
+        overlayWin.focus();
+      } else {
+        overlayWin.focus();
+      }
+    });
+    tray.on('double-click', () => {
+      toggleDashboardVisibility();
+    });
+  } catch (err) {
+    logger.error('Tray', `Failed to initialize system tray: ${String(err)}`);
   }
 }
 
@@ -372,8 +460,9 @@ async function openRegionSnip(): Promise<void> {
     await new Promise((r) => setTimeout(r, 120));
   }
 
+  let capture: { dataUrl: string; width: number; height: number };
   try {
-    const capture = await capturePrimaryDisplayPng();
+    capture = await capturePrimaryDisplayPng();
     pendingSnipBackground = capture.dataUrl;
   } catch (err) {
     logger.error('ScreenCapture', `Failed to capture primary display: ${String(err)}`);
@@ -386,45 +475,20 @@ async function openRegionSnip(): Promise<void> {
     throw err;
   }
 
-  const display = screen.getPrimaryDisplay();
-  snipWin = new BrowserWindow({
-    x: display.bounds.x,
-    y: display.bounds.y,
-    width: display.bounds.width,
-    height: display.bounds.height,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    fullscreenable: false,
-    icon: getAppIcon(),
-    title: 'Select Region',
-    webPreferences: {
-      preload: getPreloadPath(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
 
-  snipWin.setAlwaysOnTop(true, 'screen-saver');
-  // Note: Do NOT setContentProtection(true) on snipWin.
-  // Because snipWin covers 100% of the primary display, Windows DWM display affinity (WDA_MONITOR)
-  // blacks out the entire screen capture stream in Google Meet / Zoom!
-  snipWin.setContentProtection(false);
-  loadWindowRoute(snipWin, 'snip');
 
-  snipWin.on('closed', () => {
-    snipWin = null;
-    if (wasOverlayVisible && overlayWin && !overlayWin.isDestroyed()) {
-      overlayWin.show();
-    }
-    if (wasDashboardVisible && dashboardWin && !dashboardWin.isDestroyed()) {
-      dashboardWin.show();
-    }
-  });
+  // Restore overlay immediately — NO full-screen window is placed over the desktop!
+  // This guarantees Google Meet screen sharing never freezes, and meeting participants
+  // never see any selection rectangles, darkened screens, or dimension pills.
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    overlayWin.show();
+    if (isOverlayMinimized) setOverlayMinimizedState(false);
+    overlayWin.focus();
+    overlayWin.webContents.send('screen:open-cropper', capture.dataUrl);
+  }
+  if (wasDashboardVisible && dashboardWin && !dashboardWin.isDestroyed()) {
+    dashboardWin.show();
+  }
 }
 
 function toggleOverlayVisibility(): void {
@@ -917,8 +981,8 @@ function registerIpcHandlers(): void {
         overlayWin.setIgnoreMouseEvents(next.settings.window.mousePassthrough, { forward: true });
       }
       if (dashboardWin && !dashboardWin.isDestroyed()) {
-        dashboardWin.setContentProtection(Boolean(next.settings.window.hideDashboardFromScreenCapture));
-        dashboardWin.setSkipTaskbar(next.settings.window.hideFromTaskbar !== false);
+        dashboardWin.setContentProtection(false);
+        dashboardWin.setSkipTaskbar(true);
       }
     }
     if (patch.shortcuts) {
@@ -1256,6 +1320,10 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('screen:crop-data-url', (_evt, dataUrl: string, bounds: CropRect) => {
+    return cropDataUrl(dataUrl, bounds);
+  });
+
   ipcMain.handle('screen:cancel-snip', () => {
     pendingSnipBackground = null;
     if (snipWin && !snipWin.isDestroyed()) {
@@ -1354,7 +1422,7 @@ function registerIpcHandlers(): void {
       },
     }));
     if (dashboardWin && !dashboardWin.isDestroyed()) {
-      dashboardWin.setContentProtection(enabled);
+      dashboardWin.setContentProtection(false);
     }
   });
 
@@ -1478,6 +1546,7 @@ if (!gotLock) {
 
     registerIpcHandlers();
     wireSidecarEvents();
+    setupTray();
     createOverlayWindow();
     registerGlobalShortcuts();
   });
@@ -1489,6 +1558,14 @@ if (!gotLock) {
   app.on('will-quit', () => {
     logger.info('App', 'Ninja AI shutting down');
     globalShortcut.unregisterAll();
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
+    if (hiddenOwnerWin && !hiddenOwnerWin.isDestroyed()) {
+      hiddenOwnerWin.destroy();
+      hiddenOwnerWin = null;
+    }
     sidecar.shutdown();
     for (const ctrl of activeStreams.values()) {
       ctrl.abort();

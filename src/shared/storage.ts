@@ -46,6 +46,7 @@ export function createDefaultSettings(): AppSettings {
       contentProtection: true,
       hideDashboardFromScreenCapture: true,
       hideFromTaskbar: true,
+      minimizeToTray: true,
       alwaysOnTop: true,
       mousePassthrough: false,
     },

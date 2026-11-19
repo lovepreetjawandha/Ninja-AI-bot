@@ -44,6 +44,13 @@ import { capturePrimaryDisplayPng, cropDataUrl, type CropRect } from './screensh
 import { SttSidecarManager } from './sidecar';
 import { LocalStoreManager } from './store';
 
+// Set legitimate application identity for Windows Task Manager and shell integration
+app.name = 'Ninja AI';
+app.setName('Ninja AI');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.ninjaai.desktop');
+}
+
 // Resolve all app storage onto D:\Ninja AI\data (or NINJA_DATA_DIR) BEFORE app ready
 const appRoot = app.isPackaged
   ? path.dirname(process.execPath)
@@ -62,6 +69,7 @@ let overlayWin: BrowserWindow | null = null;
 let dashboardWin: BrowserWindow | null = null;
 let snipWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let isAppQuitting = false;
 
 let pendingSnipBackground: string | null = null;
 let savedExpandedBounds: Electron.Rectangle | null = null;
@@ -147,6 +155,23 @@ function getPreloadPath(): string {
   return path.join(__dirname, '..', 'preload', 'index.cjs');
 }
 
+function getAppIcon(): Electron.NativeImage {
+  const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+  if (fs.existsSync(iconPath)) {
+    return nativeImage.createFromPath(iconPath);
+  }
+  const rootAsset = path.join(process.cwd(), 'assets', 'icon.png');
+  if (fs.existsSync(rootAsset)) {
+    return nativeImage.createFromPath(rootAsset);
+  }
+  const iconSvg =
+    'data:image/svg+xml;base64,' +
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#18191d"/><path d="M4 12V4l8 8V4" stroke="#f4f4f5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
+    ).toString('base64');
+  return nativeImage.createFromDataURL(iconSvg);
+}
+
 function loadWindowRoute(win: BrowserWindow, route: 'overlay' | 'dashboard' | 'snip'): void {
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     logger.error('Window', `Failed to load ${route} (${errorCode}): ${errorDescription} at ${validatedURL}`);
@@ -201,12 +226,14 @@ function createOverlayWindow(): BrowserWindow {
     skipTaskbar: hideTaskbar,
     resizable: true,
     hasShadow: true,
+    icon: getAppIcon(),
     title: 'Ninja AI Overlay',
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: true,
     },
   });
 
@@ -224,14 +251,27 @@ function createOverlayWindow(): BrowserWindow {
     logger.info('Window', 'Overlay ready-to-show triggered, showing window');
     overlayWin?.show();
     overlayWin?.focus();
+    if (hideTaskbar) {
+      overlayWin?.setSkipTaskbar(true);
+    }
   });
   setTimeout(() => {
     if (overlayWin && !overlayWin.isDestroyed() && !overlayWin.isVisible()) {
       logger.info('Window', 'Fallback: showing overlay window');
       overlayWin.show();
       overlayWin.focus();
+      if (hideTaskbar) {
+        overlayWin.setSkipTaskbar(true);
+      }
     }
   }, 1000);
+
+  overlayWin.on('close', (e: Electron.Event) => {
+    if (!isAppQuitting) {
+      e.preventDefault();
+      overlayWin?.hide();
+    }
+  });
 
   overlayWin.on('closed', () => {
     overlayWin = null;
@@ -264,12 +304,14 @@ function createDashboardWindow(): BrowserWindow {
     autoHideMenuBar: true,
     show: false,
     skipTaskbar: hideTaskbar,
+    icon: getAppIcon(),
     title: 'Ninja AI — Workspace',
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: true,
     },
   });
 
@@ -281,20 +323,60 @@ function createDashboardWindow(): BrowserWindow {
     logger.info('Window', 'Dashboard ready-to-show triggered, showing window');
     dashboardWin?.show();
     dashboardWin?.focus();
+    if (hideTaskbar) {
+      dashboardWin?.setSkipTaskbar(true);
+    }
   });
   setTimeout(() => {
     if (dashboardWin && !dashboardWin.isDestroyed() && !dashboardWin.isVisible()) {
       logger.info('Window', 'Fallback: showing dashboard window');
       dashboardWin.show();
       dashboardWin.focus();
+      if (hideTaskbar) {
+        dashboardWin.setSkipTaskbar(true);
+      }
     }
   }, 1000);
+
+  // When minimizeToTray or hideFromTaskbar is active, cleanly hide to system tray
+  dashboardWin.on('minimize', () => {
+    const currentSettings = storeManager.getState().settings.window;
+    if (currentSettings.minimizeToTray !== false || currentSettings.hideFromTaskbar !== false) {
+      dashboardWin?.hide();
+    }
+  });
+
+  // When closing with X button, hide to tray instead of destroying window so React state persists
+  dashboardWin.on('close', (e: Electron.Event) => {
+    if (!isAppQuitting) {
+      e.preventDefault();
+      dashboardWin?.hide();
+    }
+  });
 
   dashboardWin.on('closed', () => {
     dashboardWin = null;
   });
 
   return dashboardWin;
+}
+
+function toggleDashboardVisibility(): void {
+  if (!dashboardWin || dashboardWin.isDestroyed()) {
+    createDashboardWindow();
+    return;
+  }
+  if (dashboardWin.isVisible()) {
+    dashboardWin.hide();
+  } else {
+    if (dashboardWin.isMinimized()) dashboardWin.restore();
+    dashboardWin.show();
+    dashboardWin.focus();
+    const hideTaskbar = storeManager.getState().settings.window.hideFromTaskbar !== false;
+    if (hideTaskbar) {
+      dashboardWin.setSkipTaskbar(true);
+    }
+  }
 }
 
 async function openRegionSnip(): Promise<void> {
@@ -333,6 +415,7 @@ async function openRegionSnip(): Promise<void> {
     resizable: false,
     movable: false,
     fullscreenable: false,
+    icon: getAppIcon(),
     title: 'Select Region',
     webPreferences: {
       preload: getPreloadPath(),
@@ -367,6 +450,10 @@ function toggleOverlayVisibility(): void {
   } else {
     overlayWin.show();
     overlayWin.focus();
+    const hideTaskbar = storeManager.getState().settings.window.hideFromTaskbar !== false;
+    if (hideTaskbar) {
+      overlayWin.setSkipTaskbar(true);
+    }
   }
 }
 
@@ -697,11 +784,7 @@ function registerGlobalShortcuts(): void {
   });
 
   tryRegister(shortcuts.toggleDashboard, 'toggleDashboard', () => {
-    if (dashboardWin && !dashboardWin.isDestroyed() && dashboardWin.isVisible()) {
-      dashboardWin.hide();
-    } else {
-      createDashboardWindow();
-    }
+    toggleDashboardVisibility();
   });
 
   tryRegister(shortcuts.prevAnswer, 'prevAnswer', () => {
@@ -728,26 +811,27 @@ function registerGlobalShortcuts(): void {
 }
 
 function setupTray(): void {
-  const iconSvg =
-    'data:image/svg+xml;base64,' +
-    Buffer.from(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#18191d"/><path d="M4 12V4l8 8V4" stroke="#f4f4f5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
-    ).toString('base64');
-
-  tray = new Tray(nativeImage.createFromDataURL(iconSvg));
+  tray = new Tray(getAppIcon());
   tray.setToolTip('Ninja AI');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Show / Hide Overlay', click: () => toggleOverlayVisibility() },
-      { label: 'Open Workspace Dashboard', click: () => createDashboardWindow() },
-      { label: 'Open D: Drive Data Folder', click: () => void shell.openPath(storagePaths.dataDir) },
+      { label: 'Open Workspace Dashboard', click: () => toggleDashboardVisibility() },
       { type: 'separator' },
       { label: 'Capture Screen Region', click: () => void openRegionSnip() },
+      { label: 'Open D: Drive Data Folder', click: () => void shell.openPath(storagePaths.dataDir) },
       { type: 'separator' },
-      { label: 'Quit Ninja AI', click: () => app.quit() },
+      {
+        label: 'Quit Ninja AI',
+        click: () => {
+          isAppQuitting = true;
+          app.quit();
+        },
+      },
     ]),
   );
   tray.on('click', () => toggleOverlayVisibility());
+  tray.on('double-click', () => toggleDashboardVisibility());
 }
 
 function wireSidecarEvents(): void {
@@ -824,10 +908,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('system:export-diagnostics', async () => {
-    const saveRes = await dialog.showSaveDialog({
+    const parentWin = dashboardWin && !dashboardWin.isDestroyed() ? dashboardWin : (overlayWin && !overlayWin.isDestroyed() ? overlayWin : null);
+    const dialogOpts = {
       defaultPath: path.join(storagePaths.logsDir, `ninja-ai-diagnostics-${Date.now()}.json`),
       filters: [{ name: 'JSON', extensions: ['json'] }],
-    });
+    };
+    const saveRes = parentWin
+      ? await dialog.showSaveDialog(parentWin, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
     if (saveRes.canceled || !saveRes.filePath) return null;
 
     const bundle = {
@@ -929,15 +1017,19 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('store:import-document-file', async (_evt, kind: ContextDocKind) => {
-    const result = await dialog.showOpenDialog({
-      properties: ['openFile'],
+    const parentWin = dashboardWin && !dashboardWin.isDestroyed() ? dashboardWin : null;
+    const dialogOpts = {
+      properties: ['openFile'] as ('openFile')[],
       filters: [
         {
           name: 'Resumes & Documents (*.pdf, *.docx, *.doc, *.rtf, *.txt, *.md)',
           extensions: ['pdf', 'docx', 'doc', 'rtf', 'txt', 'md', 'markdown', 'json'],
         },
       ],
-    });
+    };
+    const result = parentWin
+      ? await dialog.showOpenDialog(parentWin, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = result.filePaths[0];
     const pythonPath = storeManager.getState().settings.stt.pythonPath;
@@ -1087,13 +1179,17 @@ function registerIpcHandlers(): void {
     const session = storeManager.getState().sessions.find((s) => s.id === sessionId);
     if (!session) return null;
     const markdown = exportSessionMarkdown(session);
-    const saveRes = await dialog.showSaveDialog({
+    const parentWin = dashboardWin && !dashboardWin.isDestroyed() ? dashboardWin : null;
+    const dialogOpts = {
       defaultPath: path.join(
         storagePaths.dataDir,
         `${session.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.md`,
       ),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
-    });
+    };
+    const saveRes = parentWin
+      ? await dialog.showSaveDialog(parentWin, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
     if (saveRes.canceled || !saveRes.filePath) return null;
     fs.writeFileSync(saveRes.filePath, markdown, 'utf-8');
     return saveRes.filePath;
@@ -1306,6 +1402,16 @@ function registerIpcHandlers(): void {
     if (dashboardWin && !dashboardWin.isDestroyed()) dashboardWin.setSkipTaskbar(hidden);
   });
 
+  ipcMain.handle('window:set-minimize-to-tray', (_evt, enabled: boolean) => {
+    storeManager.update((state) => ({
+      ...state,
+      settings: {
+        ...state.settings,
+        window: { ...state.settings.window, minimizeToTray: enabled },
+      },
+    }));
+  });
+
   ipcMain.handle('window:set-mouse-passthrough', (_evt, enabled: boolean) => {
     storeManager.update((state) => ({
       ...state,
@@ -1408,6 +1514,10 @@ if (!gotLock) {
     createOverlayWindow();
     createDashboardWindow();
     registerGlobalShortcuts();
+  });
+
+  app.on('before-quit', () => {
+    isAppQuitting = true;
   });
 
   app.on('will-quit', () => {

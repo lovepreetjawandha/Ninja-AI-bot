@@ -1562,12 +1562,22 @@ export const DashboardApp: React.FC = () => {
                   },
                   {
                     label: 'Hide app icon from taskbar',
-                    desc: 'Keeps Ninja AI accessible via system tray and global shortcuts.',
+                    desc: 'Keeps Ninja AI accessible via system tray and global shortcuts without taskbar clutter.',
                     active: winSettings.hideFromTaskbar,
                     onClick: () => {
                       const next = !winSettings.hideFromTaskbar;
                       updateWindow({ hideFromTaskbar: next });
                       void window.ninjaApi.window.setHideFromTaskbar(next);
+                    },
+                  },
+                  {
+                    label: 'Minimize to system tray',
+                    desc: 'Minimizing or closing the dashboard hides it to the system tray so background audio & AI continue running.',
+                    active: winSettings.minimizeToTray !== false,
+                    onClick: () => {
+                      const next = !(winSettings.minimizeToTray !== false);
+                      updateWindow({ minimizeToTray: next });
+                      void window.ninjaApi.window.setMinimizeToTray(next);
                     },
                   },
                   {

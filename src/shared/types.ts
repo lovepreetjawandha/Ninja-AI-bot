@@ -34,6 +34,7 @@ export interface WindowSettings {
   contentProtection: boolean;
   hideDashboardFromScreenCapture: boolean;
   hideFromTaskbar: boolean;
+  minimizeToTray: boolean;
   alwaysOnTop: boolean;
   mousePassthrough: boolean;
 }

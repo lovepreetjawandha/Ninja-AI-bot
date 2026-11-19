@@ -1,5 +1,6 @@
 {
   "name": "ninja-ai",
+  "productName": "Ninja AI",
   "version": "1.0.0",
   "private": true,
   "description": "Free local-first desktop AI copilot powered by Local Ollama & Ollama Cloud with live dual-channel transcription and vision capture.",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { stripRtf, extractLegacyDocText, parseDocumentBuffer } from '../../main/docParser';
+import path from 'node:path';
+import { stripRtf, extractLegacyDocText, parseDocumentBuffer, parseDocumentFile } from '../../main/docParser';
 
 describe('docParser', () => {
   it('strips RTF syntax correctly to extract clean text', () => {
@@ -31,5 +32,29 @@ Led migration to AWS ECS resulting in 40% cost reduction.\\par
     const result = await parseDocumentBuffer(buf, 'empty.txt');
     expect(result.title).toBe('empty');
     expect(result.text).toBe('');
+  });
+
+  it('extracts text from real DOCX, PDF, RTF, TXT, and MD files on disk', async () => {
+    const testDir = path.resolve('D:/Ninja AI/data/tmp/test_docs');
+
+    const docxResult = await parseDocumentFile(path.join(testDir, 'resume.docx'));
+    expect(docxResult.title).toBe('resume');
+    expect(docxResult.text).toContain('John Doe - Senior Full Stack Engineer');
+
+    const pdfResult = await parseDocumentFile(path.join(testDir, 'resume.pdf'));
+    expect(pdfResult.title).toBe('resume');
+    expect(pdfResult.text).toContain('Michael Scott - Regional Manager');
+
+    const rtfResult = await parseDocumentFile(path.join(testDir, 'resume.rtf'));
+    expect(rtfResult.title).toBe('resume');
+    expect(rtfResult.text).toContain('Alex Morgan - Machine Learning Engineer');
+
+    const txtResult = await parseDocumentFile(path.join(testDir, 'resume.txt'));
+    expect(txtResult.title).toBe('resume');
+    expect(txtResult.text).toContain('David Lee - Cloud Architect');
+
+    const mdResult = await parseDocumentFile(path.join(testDir, 'resume.md'));
+    expect(mdResult.title).toBe('resume');
+    expect(mdResult.text).toContain('Sarah Connor - Security Engineer');
   });
 });

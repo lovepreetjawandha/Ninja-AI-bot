@@ -238,6 +238,97 @@ def find_input_device(p: Any) -> Optional[dict[str, Any]]:
     return None
 
 
+def robust_open_stream(
+    p: Any,
+    channel: str,
+    preferred_idx: Optional[int],
+) -> Optional[tuple[Any, int, int, dict[str, Any]]]:
+    """
+    Robustly open an audio stream for mic or loopback system audio.
+    Tries preferred device, default device, and all candidate devices
+    with multiple fallback sample rates (default, 48000, 44100, 16000) and channel counts.
+    Never crashes; returns (stream, actual_rate, actual_channels, device_info) or None.
+    """
+    import pyaudiowpatch as pyaudio  # type: ignore
+
+    candidates: list[int] = []
+    if preferred_idx is not None and preferred_idx >= 0:
+        candidates.append(preferred_idx)
+
+    total_devices = p.get_device_count()
+
+    if channel == "mic":
+        def_mic = find_input_device(p)
+        if def_mic:
+            idx = int(def_mic.get("index", -1))
+            if idx >= 0 and idx not in candidates:
+                candidates.append(idx)
+
+        # Add all input devices
+        for idx in range(total_devices):
+            if idx in candidates:
+                continue
+            try:
+                info = p.get_device_info_by_index(idx)
+                if not info.get("isLoopbackDevice", False) and int(info.get("maxInputChannels", 0)) > 0:
+                    candidates.append(idx)
+            except Exception:
+                continue
+    else:  # system loopback
+        def_loop = find_loopback_device(p)
+        if def_loop:
+            idx = int(def_loop.get("index", -1))
+            if idx >= 0 and idx not in candidates:
+                candidates.append(idx)
+
+        for idx in range(total_devices):
+            if idx in candidates:
+                continue
+            try:
+                info = p.get_device_info_by_index(idx)
+                if info.get("isLoopbackDevice", False) or "[loopback]" in str(info.get("name", "")).lower():
+                    candidates.append(idx)
+            except Exception:
+                continue
+
+    for dev_idx in candidates:
+        if dev_idx < 0 or dev_idx >= total_devices:
+            continue
+        try:
+            info = p.get_device_info_by_index(dev_idx)
+        except Exception:
+            continue
+
+        def_rate = int(info.get("defaultSampleRate", 44100))
+        rates: list[int] = [def_rate]
+        for r in (48000, 44100, 16000):
+            if r not in rates:
+                rates.append(r)
+
+        max_ch = max(1, min(2, int(info.get("maxInputChannels", 1))))
+        channels_to_try = [max_ch]
+        if 1 not in channels_to_try:
+            channels_to_try.append(1)
+
+        for rate in rates:
+            for ch in channels_to_try:
+                try:
+                    frames_per_buffer = max(256, int(rate * 0.08))
+                    stream = p.open(
+                        format=pyaudio.paFloat32,
+                        channels=ch,
+                        rate=rate,
+                        input=True,
+                        input_device_index=dev_idx,
+                        frames_per_buffer=frames_per_buffer,
+                    )
+                    return stream, rate, ch, info
+                except Exception:
+                    continue
+
+    return None
+
+
 def list_audio_devices(backend: str) -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
     if backend == "pyaudiowpatch":
@@ -593,8 +684,6 @@ class LiveCaptureRunner:
                 sys_idx = int(def_loop["index"])
 
         for channel, dev_idx in (("mic", mic_idx), ("system", sys_idx)):
-            if dev_idx is None or dev_idx < 0:
-                continue
             t = threading.Thread(
                 target=self._pyaudio_capture_worker,
                 args=(p, channel, dev_idx, vad_threshold, enqueue_segments),
@@ -608,7 +697,7 @@ class LiveCaptureRunner:
         self,
         p: Any,
         channel: str,
-        device_index: int,
+        device_index: Optional[int],
         vad_threshold: float,
         enqueue_segments: bool = True,
     ) -> None:
@@ -617,29 +706,16 @@ class LiveCaptureRunner:
         stream = None
         segmenter = VadSegmenter(sample_rate=TARGET_SAMPLE_RATE, threshold=vad_threshold)
         try:
-            try:
-                info = p.get_device_info_by_index(device_index)
-            except Exception:
+            res = robust_open_stream(p, channel, device_index)
+            if res is None:
                 if channel == "mic":
-                    info = find_input_device(p)
+                    emit_event({"type": "error", "message": "Microphone input unavailable. System loopback audio remains active."})
                 else:
-                    info = find_loopback_device(p)
-                if not info:
-                    raise RuntimeError(f"Unable to resolve {channel} audio device")
-                device_index = int(info["index"])
+                    emit_event({"type": "error", "message": "System loopback audio unavailable. Microphone audio remains active."})
+                return
 
-            rate = int(info.get("defaultSampleRate", 44100))
-            channels = max(1, min(2, int(info.get("maxInputChannels", 1))))
+            stream, rate, channels, info = res
             frames_per_buffer = max(256, int(rate * 0.08))  # 80ms chunks
-
-            stream = p.open(
-                format=pyaudio.paFloat32,
-                channels=channels,
-                rate=rate,
-                input=True,
-                input_device_index=device_index,
-                frames_per_buffer=frames_per_buffer,
-            )
 
             while not self._stop_event.is_set():
                 try:

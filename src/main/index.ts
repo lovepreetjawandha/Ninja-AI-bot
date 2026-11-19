@@ -1140,6 +1140,7 @@ if (!gotLock) {
     }
     if (overlayWin && !overlayWin.isDestroyed()) {
       if (overlayWin.isMinimized()) overlayWin.restore();
+      if (isOverlayMinimized) setOverlayMinimizedState(false);
       overlayWin.show();
       overlayWin.focus();
     } else {
@@ -1212,7 +1213,7 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform === 'linux') {
+    if (process.platform !== 'darwin') {
       app.quit();
     }
   });

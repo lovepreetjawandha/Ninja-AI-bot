@@ -57,8 +57,14 @@ export const useAppStore = create<AppUIState>((set) => ({
   minimized: false,
 
   hydrate: async () => {
-    const data = await window.ninjaApi.store.get();
-    set({ store: data, loading: false });
+    try {
+      const data = await window.ninjaApi.store.get();
+      if (data) {
+        set({ store: data, loading: false });
+      }
+    } catch (err) {
+      console.error('Failed to hydrate store:', err);
+    }
   },
 
   setStore: (store) => set({ store }),

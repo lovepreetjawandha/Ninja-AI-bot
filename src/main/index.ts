@@ -233,7 +233,7 @@ function createOverlayWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -311,7 +311,7 @@ function createDashboardWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -815,8 +815,8 @@ function setupTray(): void {
   tray.setToolTip('Ninja AI');
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Show / Hide Overlay', click: () => toggleOverlayVisibility() },
       { label: 'Open Workspace Dashboard', click: () => toggleDashboardVisibility() },
+      { label: 'Show / Hide Overlay', click: () => toggleOverlayVisibility() },
       { type: 'separator' },
       { label: 'Capture Screen Region', click: () => void openRegionSnip() },
       { label: 'Open D: Drive Data Folder', click: () => void shell.openPath(storagePaths.dataDir) },
@@ -830,7 +830,7 @@ function setupTray(): void {
       },
     ]),
   );
-  tray.on('click', () => toggleOverlayVisibility());
+  tray.on('click', () => toggleDashboardVisibility());
   tray.on('double-click', () => toggleDashboardVisibility());
 }
 
@@ -1344,7 +1344,7 @@ function registerIpcHandlers(): void {
 
   // Window handlers
   ipcMain.handle('window:open-dashboard', () => {
-    createDashboardWindow();
+    toggleDashboardVisibility();
   });
 
   ipcMain.handle('window:toggle-overlay', () => {
@@ -1512,7 +1512,6 @@ if (!gotLock) {
     wireSidecarEvents();
     setupTray();
     createOverlayWindow();
-    createDashboardWindow();
     registerGlobalShortcuts();
   });
 

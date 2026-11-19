@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
   HardDrive,
   History,
   Keyboard,
+  Loader2,
   Mic,
   Plus,
   RefreshCw,
@@ -84,6 +85,9 @@ export const DashboardApp: React.FC = () => {
   // Context docs filter + editor + drag state
   const [docFilter, setDocFilter] = useState<'all' | ContextDocKind>('all');
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingDoc, setEditingDoc] = useState<{
     id?: string;
     title: string;
@@ -196,46 +200,109 @@ export const DashboardApp: React.FC = () => {
     }
   };
 
-  const handleDropContextFiles = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setDraggingFiles(false);
-    const files = Array.from(e.dataTransfer.files);
+  const processContextFiles = async (files: File[]) => {
+    if (!files || files.length === 0) return;
+    setUploadingDoc(true);
+    setUploadError(null);
+
     for (const file of files) {
       let kind: ContextDocKind = docFilter === 'all' ? 'resume' : docFilter;
       const lower = file.name.toLowerCase();
-      if (lower.includes('resume') || lower.includes('cv') || lower.includes('profile')) {
+      if (
+        lower.includes('resume') ||
+        lower.includes('cv') ||
+        lower.includes('profile') ||
+        lower.includes('bio') ||
+        lower.includes('experience')
+      ) {
         kind = 'resume';
       } else if (
         lower.includes('job') ||
         lower.includes('jd') ||
         lower.includes('spec') ||
         lower.includes('role') ||
-        lower.includes('position')
+        lower.includes('position') ||
+        lower.includes('hiring') ||
+        lower.includes('req')
       ) {
         kind = 'role';
       }
 
-      try {
-        const arrayBuf = await file.arrayBuffer();
-        await window.ninjaApi.store.importDocumentBuffer({
-          name: file.name,
-          buffer: new Uint8Array(arrayBuf),
-          kind,
-        });
-      } catch (err) {
+      const filePath =
+        (typeof window.ninjaApi?.getPathForFile === 'function' ? window.ninjaApi.getPathForFile(file) : '') ||
+        (file as any).path ||
+        '';
+
+      let success = false;
+
+      // 1. First attempt: Direct filesystem path via Electron webUtils
+      if (filePath) {
         try {
-          const content = await file.text();
-          const title = file.name.replace(/\.[^.]+$/, '');
-          await window.ninjaApi.store.upsertDocument({
-            title,
-            kind,
-            content,
-            enabled: true,
-          });
-        } catch {
-          // Ignore parse failure
+          await window.ninjaApi.store.importDocumentPath({ filePath, kind });
+          success = true;
+        } catch (pathErr) {
+          console.warn('Direct path import failed, trying buffer:', pathErr);
         }
       }
+
+      // 2. Second attempt: ArrayBuffer / Uint8Array import
+      if (!success) {
+        try {
+          const arrayBuf = await file.arrayBuffer();
+          await window.ninjaApi.store.importDocumentBuffer({
+            name: file.name,
+            buffer: new Uint8Array(arrayBuf),
+            filePath: filePath || undefined,
+            kind,
+          });
+          success = true;
+        } catch (bufErr) {
+          console.warn('Buffer import failed, trying plain text:', bufErr);
+        }
+      }
+
+      // 3. Third attempt: Plain text extraction for text/markdown
+      if (!success) {
+        try {
+          const content = await file.text();
+          if (content && content.trim().length > 0 && !content.includes('\u0000')) {
+            const title = file.name.replace(/\.[^.]+$/, '');
+            await window.ninjaApi.store.upsertDocument({
+              title,
+              kind,
+              content: content.trim(),
+              enabled: true,
+            });
+            success = true;
+          }
+        } catch (textErr) {
+          console.error('All import methods failed for', file.name, textErr);
+        }
+      }
+
+      if (!success) {
+        setUploadError(
+          `Could not extract text from "${file.name}". Please ensure it is a valid PDF, Word document (.docx/.doc), RTF, or plain text file.`,
+        );
+      }
+    }
+
+    setUploadingDoc(false);
+  };
+
+  const handleDropContextFiles = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingFiles(false);
+    const files = Array.from(e.dataTransfer.files);
+    await processContextFiles(files);
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length > 0) {
+      await processContextFiles(files);
+      e.target.value = '';
     }
   };
 
@@ -542,7 +609,7 @@ export const DashboardApp: React.FC = () => {
                       <select
                         value={ollama.chatModel}
                         onChange={(e) => updateOllama({ chatModel: e.target.value })}
-                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default"
+                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default truncate"
                       >
                         <optgroup label="⚡ Groq Ultra-Fast (Live Meetings & Speed Tiers)">
                           <option value="qwen/qwen3.8-27b">
@@ -615,7 +682,7 @@ export const DashboardApp: React.FC = () => {
                       <select
                         value={ollama.visionModel}
                         onChange={(e) => updateOllama({ visionModel: e.target.value })}
-                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-cyan-500/50 cursor-pointer"
+                        className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-cyan-500/50 cursor-default truncate"
                       >
                         <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Groq Multi-modal/Vision)</option>
                         <option value="qwen2.5vl">qwen2.5vl (Local Ollama Vision)</option>
@@ -787,38 +854,83 @@ export const DashboardApp: React.FC = () => {
 
               {/* Drag and Drop Zone */}
               <div
-                onDragOver={(e) => {
+                onDragEnter={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   setDraggingFiles(true);
                 }}
-                onDragLeave={() => setDraggingFiles(false)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDraggingFiles(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                  setDraggingFiles(false);
+                }}
                 onDrop={(e) => void handleDropContextFiles(e)}
-                onClick={() =>
-                  void window.ninjaApi.store.importDocumentFile(
-                    docFilter === 'all' ? 'resume' : docFilter,
-                  )
-                }
-                className={`rounded-xl border border-dashed px-4 py-5 text-center transition-colors cursor-pointer select-none ${
+                onClick={() => {
+                  if (fileInputRef.current) {
+                    fileInputRef.current.click();
+                  } else {
+                    void window.ninjaApi.store.importDocumentFile(
+                      docFilter === 'all' ? 'resume' : docFilter,
+                    );
+                  }
+                }}
+                className={`relative rounded-xl border border-dashed px-4 py-6 text-center transition-all cursor-pointer select-none ${
                   draggingFiles
-                    ? 'border-emerald-400 bg-emerald-500/[0.08] text-emerald-200'
+                    ? 'border-emerald-400 bg-emerald-500/[0.12] text-emerald-200 ring-2 ring-emerald-500/30'
                     : 'border-white/12 bg-[#141518] text-zinc-400 hover:border-white/25 hover:bg-[#18191d]'
                 }`}
               >
-                <div className="flex flex-col items-center justify-center gap-1.5">
-                  <Upload className="h-4 w-4 text-zinc-400" />
-                  <div className="text-xs font-medium text-zinc-200">
-                    Drop your resume or job description here, or click to browse
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    Supports <span className="text-zinc-300 font-mono">.pdf</span>,{' '}
-                    <span className="text-zinc-300 font-mono">.docx</span>,{' '}
-                    <span className="text-zinc-300 font-mono">.doc</span>,{' '}
-                    <span className="text-zinc-300 font-mono">.rtf</span>,{' '}
-                    <span className="text-zinc-300 font-mono">.txt</span>, and{' '}
-                    <span className="text-zinc-300 font-mono">.md</span>
-                  </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.doc,.rtf,.txt,.md,.markdown,.json"
+                  className="hidden"
+                  onChange={(e) => void handleFileInputChange(e)}
+                />
+                <div className="flex flex-col items-center justify-center gap-1.5 pointer-events-none">
+                  {uploadingDoc ? (
+                    <div className="flex items-center gap-2 text-emerald-400">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span className="text-xs font-medium">Extracting text & adding to context...</span>
+                    </div>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4 text-zinc-400" />
+                      <div className="text-xs font-medium text-zinc-200">
+                        Drop your resume, position/job description, or reference docs here, or click to browse
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        Supports <span className="text-zinc-300 font-mono">.pdf</span>,{' '}
+                        <span className="text-zinc-300 font-mono">.docx</span>,{' '}
+                        <span className="text-zinc-300 font-mono">.doc</span>,{' '}
+                        <span className="text-zinc-300 font-mono">.rtf</span>,{' '}
+                        <span className="text-zinc-300 font-mono">.txt</span>, and{' '}
+                        <span className="text-zinc-300 font-mono">.md</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
+
+              {uploadError && (
+                <div className="flex items-center justify-between rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  <span>{uploadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadError(null)}
+                    className="ml-2 font-medium text-red-400 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
               {editingDoc && (
                 <section className="rounded-xl border border-white/12 bg-[#17181c] p-5 space-y-3">

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   AppSettings,
   AudioDeviceInfo,
@@ -40,6 +40,7 @@ export interface SnipCropBounds {
 
 export interface NinjaApi {
   platform: string;
+  getPathForFile: (file: File) => string;
   system: {
     getStoragePaths: () => Promise<StoragePathsInfo>;
     openDataDirectory: () => Promise<void>;
@@ -59,9 +60,12 @@ export interface NinjaApi {
     }) => Promise<PersistedStore>;
     deleteDocument: (id: string) => Promise<PersistedStore>;
     importDocumentFile: (kind: ContextDocKind) => Promise<PersistedStore | null>;
+    importDocumentPath: (payload: { filePath: string; kind: ContextDocKind }) => Promise<PersistedStore>;
     importDocumentBuffer: (payload: {
       name: string;
-      buffer: Uint8Array;
+      buffer?: Uint8Array;
+      base64?: string;
+      filePath?: string;
       kind: ContextDocKind;
     }) => Promise<PersistedStore>;
     createSession: (title?: string) => Promise<PersistedStore>;
@@ -123,6 +127,16 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 
 const api: NinjaApi = {
   platform: process.platform,
+  getPathForFile: (file: File) => {
+    try {
+      if (webUtils && typeof webUtils.getPathForFile === 'function') {
+        return webUtils.getPathForFile(file);
+      }
+    } catch {
+      // Fall through to file.path or empty string
+    }
+    return (file as any).path || '';
+  },
   system: {
     getStoragePaths: () => ipcRenderer.invoke('system:get-storage-paths'),
     openDataDirectory: () => ipcRenderer.invoke('system:open-data-dir'),
@@ -137,6 +151,8 @@ const api: NinjaApi = {
     upsertDocument: (doc) => ipcRenderer.invoke('store:upsert-document', doc),
     deleteDocument: (id) => ipcRenderer.invoke('store:delete-document', id),
     importDocumentFile: (kind) => ipcRenderer.invoke('store:import-document-file', kind),
+    importDocumentPath: (payload) =>
+      ipcRenderer.invoke('store:import-document-path', payload),
     importDocumentBuffer: (payload) =>
       ipcRenderer.invoke('store:import-document-buffer', payload),
     createSession: (title) => ipcRenderer.invoke('store:create-session', title),

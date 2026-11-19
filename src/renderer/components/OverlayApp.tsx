@@ -366,9 +366,9 @@ export const OverlayApp: React.FC = () => {
       {/* Draggable Title & Telemetry Header */}
       <header
         onMouseDown={handleHeaderMouseDown}
-        className="flex h-11 shrink-0 cursor-default select-none items-center justify-between border-b border-white/8 px-3"
+        className="flex h-11 shrink-0 cursor-default select-none items-center justify-between border-b border-white/8 px-2.5 sm:px-3 gap-1.5 sm:gap-2 overflow-hidden"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
               sttState === 'listening'
@@ -378,22 +378,22 @@ export const OverlayApp: React.FC = () => {
                   : 'bg-zinc-600'
             }`}
           />
-          <span className="text-[13px] font-medium text-zinc-100 shrink-0">Ninja AI</span>
+          <span className="text-xs sm:text-[13px] font-medium text-zinc-100 shrink-0">Ninja AI</span>
           {ollama && (
-            <div className="app-no-drag relative flex items-center min-w-0">
+            <div className="app-no-drag relative flex items-center min-w-0 flex-1 max-w-[125px] xs:max-w-[145px] sm:max-w-[170px] md:max-w-[200px]">
               <select
                 value={ollama.chatModel}
                 onChange={(e) => handleModelChange(e.target.value)}
-                className="h-6 rounded border border-white/10 bg-[#17181c] px-2 py-0 font-mono text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default max-w-[210px] truncate transition-colors"
+                className="h-6 w-full rounded border border-white/10 bg-[#17181c] px-1.5 py-0 font-mono text-[10.5px] sm:text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default truncate transition-colors"
               >
-                <optgroup label="⚡ Groq Ultra-Fast (Live Meetings)">
-                  <option value="qwen/qwen3.8-27b">⚡ qwen/qwen3.8-27b (95ms · Fastest)</option>
-                  <option value="openai/gpt-oss-20b">🚀 openai/gpt-oss-20b (651ms · High Speed)</option>
-                  <option value="openai/gpt-oss-120b">🧠 openai/gpt-oss-120b (892ms · Deep)</option>
+                <optgroup label="⚡ Ultra-Fast Live Models">
+                  <option value="qwen/qwen3.8-27b">⚡ qwen3.8-27b (95ms · Fast)</option>
+                  <option value="openai/gpt-oss-20b">🚀 gpt-oss-20b (651ms)</option>
+                  <option value="openai/gpt-oss-120b">🧠 gpt-oss-120b (892ms)</option>
                 </optgroup>
                 <optgroup label="Cloud & Local Models">
-                  <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-                  <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+                  <option value="llama-3.3-70b-versatile">llama-3.3-70b</option>
+                  <option value="llama-3.1-8b-instant">llama-3.1-8b</option>
                   <option value="qwen2.5:7b">qwen2.5:7b (Local)</option>
                   <option value="llama3.2">llama3.2 (Local)</option>
                 </optgroup>
@@ -407,24 +407,24 @@ export const OverlayApp: React.FC = () => {
           )}
         </div>
 
-        <div className="app-no-drag flex items-center gap-1">
+        <div className="app-no-drag flex items-center gap-1 shrink-0 ml-auto">
           <button
             type="button"
             onClick={handleToggleAutoAnswer}
-            className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors cursor-default ${
+            className={`shrink-0 flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors cursor-default ${
               autoAnswer
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
             }`}
           >
-            <Sparkles className="h-3 w-3" />
+            <Sparkles className="h-3 w-3 shrink-0" />
             <span>Auto</span>
           </button>
 
           <button
             type="button"
             onClick={handleToggleChatMode}
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-default ${
+            className={`shrink-0 flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-default ${
               chatMode === 'chat'
                 ? 'bg-white/10 text-zinc-100'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
@@ -436,7 +436,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.screen.openSnip()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
+            className="shrink-0 flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <Camera className="h-4 w-4" strokeWidth={1.6} />
           </button>
@@ -444,7 +444,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={handleToggleAudio}
-            className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors cursor-default ${
+            className={`shrink-0 flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors cursor-default ${
               isListening
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                 : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-100'
@@ -457,7 +457,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.openDashboard()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
+            className="shrink-0 flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <LayoutDashboard className="h-4 w-4" strokeWidth={1.6} />
           </button>
@@ -465,7 +465,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.setOverlayMinimized(true)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
+            className="shrink-0 flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
@@ -473,7 +473,7 @@ export const OverlayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.ninjaApi.window.toggleOverlay()}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
+            className="shrink-0 flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors cursor-default"
           >
             <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>

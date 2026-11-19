@@ -861,23 +861,86 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(
+    'store:import-document-path',
+    async (
+      _evt,
+      payload: { filePath: string; kind: ContextDocKind },
+    ) => {
+      if (!payload || !payload.filePath) {
+        throw new Error('Invalid document path payload');
+      }
+      const resolvedPath = path.resolve(payload.filePath);
+      if (!fs.existsSync(resolvedPath)) {
+        throw new Error(`File does not exist on disk: ${payload.filePath}`);
+      }
+      try {
+        const { text, title } = await parseDocumentFile(resolvedPath);
+        return storeManager.update((state) =>
+          upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
+        );
+      } catch (err) {
+        logger.error('DocParser', `Failed to parse document path ${resolvedPath}: ${String(err)}`);
+        throw err;
+      }
+    },
+  );
+
+  ipcMain.handle(
     'store:import-document-buffer',
     async (
       _evt,
-      payload: { name: string; buffer: Uint8Array; kind: ContextDocKind },
+      payload: {
+        name: string;
+        buffer?: Uint8Array | ArrayBuffer | any;
+        base64?: string;
+        filePath?: string;
+        kind: ContextDocKind;
+      },
     ) => {
-      if (!payload || !payload.buffer || !payload.name) {
+      if (!payload || !payload.name) {
         throw new Error('Invalid document buffer payload');
       }
-      if (payload.buffer.byteLength > 20 * 1024 * 1024) {
-        throw new Error('File exceeds maximum allowed size (20MB)');
+
+      // Fast-path: if a valid local filePath is present, parse directly from disk
+      if (payload.filePath && fs.existsSync(payload.filePath)) {
+        try {
+          const { text, title } = await parseDocumentFile(payload.filePath);
+          return storeManager.update((state) =>
+            upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
+          );
+        } catch (pathErr) {
+          logger.warn('DocParser', `Direct file parse failed for ${payload.filePath}, falling back to buffer: ${String(pathErr)}`);
+        }
       }
+
+      let buf: Buffer;
+      if (payload.base64 && typeof payload.base64 === 'string') {
+        buf = Buffer.from(payload.base64, 'base64');
+      } else if (payload.buffer) {
+        if (Buffer.isBuffer(payload.buffer)) {
+          buf = payload.buffer;
+        } else if (payload.buffer instanceof Uint8Array) {
+          buf = Buffer.from(payload.buffer.buffer, payload.buffer.byteOffset, payload.buffer.byteLength);
+        } else if (payload.buffer instanceof ArrayBuffer) {
+          buf = Buffer.from(payload.buffer);
+        } else if ((payload.buffer as any)?.buffer instanceof ArrayBuffer) {
+          buf = Buffer.from((payload.buffer as any).buffer);
+        } else if (Array.isArray((payload.buffer as any)?.data)) {
+          buf = Buffer.from((payload.buffer as any).data);
+        } else {
+          buf = Buffer.from(payload.buffer as any);
+        }
+      } else {
+        throw new Error('No valid buffer or file path provided');
+      }
+
+      if (buf.length > 25 * 1024 * 1024) {
+        throw new Error('File exceeds maximum allowed size (25MB)');
+      }
+
       const safeName = path.basename(payload.name).replace(/[^a-zA-Z0-9._\- ]/g, '_');
       try {
-        const { text, title } = await parseDocumentBuffer(
-          Buffer.from(payload.buffer),
-          safeName,
-        );
+        const { text, title } = await parseDocumentBuffer(buf, safeName);
         return storeManager.update((state) =>
           upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
         );

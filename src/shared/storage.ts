@@ -43,8 +43,8 @@ export function createDefaultSettings(): AppSettings {
     },
     window: {
       opacity: 0.94,
-      contentProtection: false,
-      hideDashboardFromScreenCapture: false,
+      contentProtection: true,
+      hideDashboardFromScreenCapture: true,
       hideFromTaskbar: true,
       alwaysOnTop: true,
       mousePassthrough: false,

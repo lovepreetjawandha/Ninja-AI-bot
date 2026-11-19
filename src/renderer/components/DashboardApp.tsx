@@ -235,6 +235,7 @@ export const DashboardApp: React.FC = () => {
         '';
 
       let success = false;
+      let lastErrorMessage = '';
 
       // 1. First attempt: Direct filesystem path via Electron webUtils
       if (filePath) {
@@ -242,6 +243,7 @@ export const DashboardApp: React.FC = () => {
           await window.ninjaApi.store.importDocumentPath({ filePath, kind });
           success = true;
         } catch (pathErr) {
+          lastErrorMessage = pathErr instanceof Error ? pathErr.message : String(pathErr);
           console.warn('Direct path import failed, trying buffer:', pathErr);
         }
       }
@@ -258,6 +260,7 @@ export const DashboardApp: React.FC = () => {
           });
           success = true;
         } catch (bufErr) {
+          lastErrorMessage = bufErr instanceof Error ? bufErr.message : String(bufErr);
           console.warn('Buffer import failed, trying plain text:', bufErr);
         }
       }
@@ -277,13 +280,24 @@ export const DashboardApp: React.FC = () => {
             success = true;
           }
         } catch (textErr) {
+          lastErrorMessage = textErr instanceof Error ? textErr.message : String(textErr);
           console.error('All import methods failed for', file.name, textErr);
         }
       }
 
-      if (!success) {
+      if (success) {
+        setUploadError(null);
+      } else {
+        const cleanMsg = lastErrorMessage
+          ? lastErrorMessage
+              .replace(/^Error:\s*/i, '')
+              .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+              .trim()
+          : '';
         setUploadError(
-          `Could not extract text from "${file.name}". Please ensure it is a valid PDF, Word document (.docx/.doc), RTF, or plain text file.`,
+          cleanMsg
+            ? `Could not extract text from "${file.name}": ${cleanMsg}`
+            : `Could not extract text from "${file.name}". Please ensure it is a valid PDF, Word document (.docx/.doc), RTF, or plain text file.`,
         );
       }
     }

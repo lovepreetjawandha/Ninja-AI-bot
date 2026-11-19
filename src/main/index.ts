@@ -185,6 +185,7 @@ function createOverlayWindow(): BrowserWindow {
   const x = Math.round(display.workArea.x + display.workArea.width - width - 24);
   const y = Math.round(display.workArea.y + 24);
   const winSettings = storeManager.getState().settings.window;
+  const hideTaskbar = winSettings.hideFromTaskbar !== false;
 
   overlayWin = new BrowserWindow({
     x,
@@ -197,7 +198,7 @@ function createOverlayWindow(): BrowserWindow {
     transparent: true,
     backgroundColor: '#00000000',
     alwaysOnTop: winSettings.alwaysOnTop,
-    skipTaskbar: true,
+    skipTaskbar: hideTaskbar,
     resizable: true,
     hasShadow: true,
     title: 'Ninja AI Overlay',
@@ -210,7 +211,8 @@ function createOverlayWindow(): BrowserWindow {
   });
 
   overlayWin.setOpacity(Math.max(0.35, Math.min(1, winSettings.opacity)));
-  overlayWin.setContentProtection(winSettings.contentProtection);
+  overlayWin.setContentProtection(winSettings.contentProtection !== false);
+  overlayWin.setSkipTaskbar(hideTaskbar);
   if (winSettings.alwaysOnTop) {
     overlayWin.setAlwaysOnTop(true, 'floating');
   }
@@ -251,6 +253,7 @@ function createDashboardWindow(): BrowserWindow {
   const height = Math.min(740, Math.max(540, display.workArea.height - 60));
 
   const winSettings = storeManager.getState().settings.window;
+  const hideTaskbar = winSettings.hideFromTaskbar !== false;
   dashboardWin = new BrowserWindow({
     width,
     height,
@@ -260,6 +263,7 @@ function createDashboardWindow(): BrowserWindow {
     backgroundColor: '#111214',
     autoHideMenuBar: true,
     show: false,
+    skipTaskbar: hideTaskbar,
     title: 'Ninja AI — Workspace',
     webPreferences: {
       preload: getPreloadPath(),
@@ -269,7 +273,8 @@ function createDashboardWindow(): BrowserWindow {
     },
   });
 
-  dashboardWin.setContentProtection(winSettings.hideDashboardFromScreenCapture);
+  dashboardWin.setContentProtection(winSettings.hideDashboardFromScreenCapture !== false);
+  dashboardWin.setSkipTaskbar(hideTaskbar);
   loadWindowRoute(dashboardWin, 'dashboard');
 
   dashboardWin.once('ready-to-show', () => {
@@ -338,7 +343,10 @@ async function openRegionSnip(): Promise<void> {
   });
 
   snipWin.setAlwaysOnTop(true, 'screen-saver');
-  snipWin.setContentProtection(true);
+  // Note: Do NOT setContentProtection(true) on snipWin.
+  // Because snipWin covers 100% of the primary display, Windows DWM display affinity (WDA_MONITOR)
+  // blacks out the entire screen capture stream in Google Meet / Zoom!
+  snipWin.setContentProtection(false);
   loadWindowRoute(snipWin, 'snip');
 
   snipWin.on('closed', () => {
@@ -852,14 +860,14 @@ function registerIpcHandlers(): void {
     if (patch.window) {
       if (overlayWin && !overlayWin.isDestroyed()) {
         overlayWin.setOpacity(Math.max(0.35, Math.min(1, next.settings.window.opacity)));
-        overlayWin.setContentProtection(next.settings.window.contentProtection);
+        overlayWin.setContentProtection(next.settings.window.contentProtection !== false);
         overlayWin.setAlwaysOnTop(next.settings.window.alwaysOnTop, 'floating');
-        overlayWin.setSkipTaskbar(next.settings.window.hideFromTaskbar);
+        overlayWin.setSkipTaskbar(next.settings.window.hideFromTaskbar !== false);
         overlayWin.setIgnoreMouseEvents(next.settings.window.mousePassthrough, { forward: true });
       }
       if (dashboardWin && !dashboardWin.isDestroyed()) {
-        dashboardWin.setContentProtection(next.settings.window.hideDashboardFromScreenCapture);
-        dashboardWin.setSkipTaskbar(next.settings.window.hideFromTaskbar);
+        dashboardWin.setContentProtection(next.settings.window.hideDashboardFromScreenCapture !== false);
+        dashboardWin.setSkipTaskbar(next.settings.window.hideFromTaskbar !== false);
       }
     }
     if (patch.shortcuts) {
@@ -932,8 +940,9 @@ function registerIpcHandlers(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = result.filePaths[0];
+    const pythonPath = storeManager.getState().settings.stt.pythonPath;
     try {
-      const { text, title } = await parseDocumentFile(filePath);
+      const { text, title } = await parseDocumentFile(filePath, pythonPath);
       return storeManager.update((state) =>
         upsertDocument(state, { title, kind, content: text, enabled: true }),
       );
@@ -956,8 +965,9 @@ function registerIpcHandlers(): void {
       if (!fs.existsSync(resolvedPath)) {
         throw new Error(`File does not exist on disk: ${payload.filePath}`);
       }
+      const pythonPath = storeManager.getState().settings.stt.pythonPath;
       try {
-        const { text, title } = await parseDocumentFile(resolvedPath);
+        const { text, title } = await parseDocumentFile(resolvedPath, pythonPath);
         return storeManager.update((state) =>
           upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
         );
@@ -984,10 +994,12 @@ function registerIpcHandlers(): void {
         throw new Error('Invalid document buffer payload');
       }
 
+      const pythonPath = storeManager.getState().settings.stt.pythonPath;
+
       // Fast-path: if a valid local filePath is present, parse directly from disk
       if (payload.filePath && fs.existsSync(payload.filePath)) {
         try {
-          const { text, title } = await parseDocumentFile(payload.filePath);
+          const { text, title } = await parseDocumentFile(payload.filePath, pythonPath);
           return storeManager.update((state) =>
             upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
           );
@@ -1023,7 +1035,7 @@ function registerIpcHandlers(): void {
 
       const safeName = path.basename(payload.name).replace(/[^a-zA-Z0-9._\- ]/g, '_');
       try {
-        const { text, title } = await parseDocumentBuffer(buf, safeName);
+        const { text, title } = await parseDocumentBuffer(buf, safeName, pythonPath);
         return storeManager.update((state) =>
           upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
         );
@@ -1409,8 +1421,8 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
+    // Keep application running as background daemon in system tray.
+    // Hotkeys, whisper STT audio capture, and auto-answer remain fully active.
+    // Intentionally do not call app.quit() so Ninja AI stays resident in system tray.
   });
 }

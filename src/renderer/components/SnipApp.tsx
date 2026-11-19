@@ -47,7 +47,7 @@ export const SnipApp: React.FC = () => {
 
   return (
     <div
-      className="ninja-snip-canvas relative h-screen w-screen cursor-crosshair overflow-hidden select-none bg-black/40"
+      className="ninja-snip-canvas relative h-screen w-screen cursor-default overflow-hidden select-none bg-black/40"
       style={
         background
           ? { backgroundImage: `url(${background})`, backgroundSize: '100% 100%' }

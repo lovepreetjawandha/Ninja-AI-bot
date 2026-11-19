@@ -69,30 +69,61 @@ export function extractLegacyDocText(buffer: Buffer): string {
   return chunks.join('\n').trim();
 }
 
+export function resolveDocExtractorScript(): string {
+  const candidates = [
+    path.resolve(__dirname, '..', '..', 'python', 'doc_extractor.py'),
+    path.resolve(__dirname, '..', 'python', 'doc_extractor.py'),
+    path.join(process.cwd(), 'python', 'doc_extractor.py'),
+    'D:\\Ninja AI\\python\\doc_extractor.py',
+  ];
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electron = require('electron');
+    const appPath = electron?.app?.getAppPath?.();
+    if (appPath) {
+      candidates.unshift(path.join(appPath, 'python', 'doc_extractor.py'));
+    }
+  } catch {}
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return 'D:\\Ninja AI\\python\\doc_extractor.py';
+}
+
+export function resolvePythonExecutable(custom?: string): string {
+  const trimmed = custom?.trim();
+  if (trimmed && fs.existsSync(trimmed)) {
+    return trimmed;
+  }
+  const defaultVenv = 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe';
+  if (fs.existsSync(defaultVenv)) return defaultVenv;
+  if (process.platform === 'win32' && fs.existsSync('D:\\python.exe')) return 'D:\\python.exe';
+  return 'python';
+}
+
 export async function extractWithPython(
   filePath: string,
   pythonPath?: string,
 ): Promise<{ text: string; title: string }> {
-  const resolvedPython =
-    pythonPath && pythonPath.trim().length > 0
-      ? pythonPath
-      : process.platform === 'win32' && fs.existsSync('D:\\Ninja AI\\data\\venv\\Scripts\\python.exe')
-        ? 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe'
-        : 'python';
-
-  const scriptPath = path.resolve(__dirname, '..', '..', 'python', 'doc_extractor.py');
-  const targetScript = fs.existsSync(scriptPath)
-    ? scriptPath
-    : path.resolve(process.cwd(), 'python', 'doc_extractor.py');
+  const resolvedPython = resolvePythonExecutable(pythonPath);
+  const targetScript = resolveDocExtractorScript();
 
   return new Promise((resolve, reject) => {
     execFile(
       resolvedPython,
       [targetScript, filePath],
-      { timeout: 30000, maxBuffer: 10 * 1024 * 1024 },
+      {
+        timeout: 30000,
+        maxBuffer: 10 * 1024 * 1024,
+        env: {
+          ...process.env,
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONLEGACYWINDOWSSTDIO: 'utf-8',
+        },
+      },
       (err, stdout, stderr) => {
         if (err) {
-          reject(new Error(`Python doc extraction failed: ${stderr || err.message}`));
+          reject(new Error(`Python doc extraction failed: ${stderr?.trim() || err.message}`));
           return;
         }
         try {
@@ -102,7 +133,7 @@ export async function extractWithPython(
           } else {
             reject(new Error(res.error || 'Unknown extraction error'));
           }
-        } catch (parseErr) {
+        } catch {
           reject(new Error(`Failed to parse doc_extractor output: ${stdout.slice(0, 200)}`));
         }
       },
@@ -114,24 +145,35 @@ export async function parseDocumentFile(
   filePath: string,
   pythonPath?: string,
 ): Promise<{ text: string; title: string }> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`File does not exist on disk: ${filePath}`);
+  }
+  const stats = await fs.promises.stat(filePath);
+  if (stats.size === 0) {
+    throw new Error(`Document file is empty (0 bytes): ${path.basename(filePath)}`);
+  }
+
   const ext = path.extname(filePath).toLowerCase();
   const title = path.basename(filePath, ext);
 
-  // For PDF files, use Python pypdf
+  // For PDF files, use Python pypdf with robust error messages
   if (ext === '.pdf') {
     try {
       return await extractWithPython(filePath, pythonPath);
-    } catch {
-      throw new Error(`Unable to extract text from PDF: ${path.basename(filePath)}`);
+    } catch (err: any) {
+      throw new Error(`Unable to extract text from PDF (${path.basename(filePath)}): ${err?.message || String(err)}`);
     }
   }
 
-  // For Word .docx files, use mammoth directly in Node
+  // For Word .docx files, use mammoth directly in Node, with Python fallback
   if (ext === '.docx') {
     try {
       const buffer = await fs.promises.readFile(filePath);
       const res = await mammoth.extractRawText({ buffer });
-      return { text: res.value.trim(), title };
+      if (res.value && res.value.trim().length > 0) {
+        return { text: res.value.trim(), title };
+      }
+      return await extractWithPython(filePath, pythonPath);
     } catch {
       return await extractWithPython(filePath, pythonPath);
     }
@@ -144,14 +186,21 @@ export async function parseDocumentFile(
     } catch {
       const buffer = await fs.promises.readFile(filePath);
       const text = extractLegacyDocText(buffer);
-      return { text, title };
+      if (text && text.trim().length > 0) {
+        return { text: text.trim(), title };
+      }
+      throw new Error(`Unable to extract text from legacy Word .doc file: ${path.basename(filePath)}`);
     }
   }
 
   // For RTF files, strip RTF syntax
   if (ext === '.rtf') {
     const raw = await fs.promises.readFile(filePath, 'utf-8');
-    return { text: stripRtf(raw), title };
+    const text = stripRtf(raw);
+    if (!text || text.trim().length === 0) {
+      return await extractWithPython(filePath, pythonPath);
+    }
+    return { text: text.trim(), title };
   }
 
   // Plain text, markdown, json, csv
@@ -168,31 +217,54 @@ export async function parseDocumentBuffer(
   filename: string,
   pythonPath?: string,
 ): Promise<{ text: string; title: string }> {
-  const ext = path.extname(filename).toLowerCase();
+  let ext = path.extname(filename).toLowerCase();
   const title = path.basename(filename, ext);
 
   if (buffer.length === 0) {
     return { text: '', title };
   }
 
+  // Magic bytes sniffing for reliable format detection regardless of file extension
+  if (buffer.length >= 4) {
+    if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
+      ext = '.pdf';
+    } else if (buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04) {
+      ext = '.docx';
+    } else if (
+      buffer.length >= 5 &&
+      buffer[0] === 0x7b &&
+      buffer[1] === 0x5c &&
+      buffer[2] === 0x72 &&
+      buffer[3] === 0x74 &&
+      buffer[4] === 0x66
+    ) {
+      ext = '.rtf';
+    }
+  }
+
   if (ext === '.docx') {
     try {
       const res = await mammoth.extractRawText({ buffer });
-      return { text: res.value.trim(), title };
+      if (res.value && res.value.trim().length > 0) {
+        return { text: res.value.trim(), title };
+      }
     } catch {
-      // fallback to python
+      // fallback to python below
     }
   }
 
   if (ext === '.rtf') {
     const raw = buffer.toString('utf-8');
-    return { text: stripRtf(raw), title };
+    const text = stripRtf(raw);
+    if (text && text.trim().length > 0) {
+      return { text: text.trim(), title };
+    }
   }
 
-  if (ext === '.pdf' || ext === '.doc') {
+  if (ext === '.pdf' || ext === '.docx' || ext === '.doc') {
     const tempDir = resolveTempDir();
     await fs.promises.mkdir(tempDir, { recursive: true });
-    const safeFilename = path.basename(filename).replace(/[^a-zA-Z0-9._\- ]/g, '_');
+    const safeFilename = path.basename(filename, ext).replace(/[^a-zA-Z0-9_\-]/g, '_') + ext;
     const tempFile = path.join(tempDir, `upload-${Date.now()}-${safeFilename}`);
     await fs.promises.writeFile(tempFile, buffer);
     try {

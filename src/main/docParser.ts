@@ -1,16 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDFParse } from 'pdf-parse';
+import { execFile } from 'node:child_process';
 import mammoth from 'mammoth';
 
 export function stripRtf(rtf: string): string {
-  // Remove font tables, color tables, stylesheet groups
   let text = rtf.replace(/\{\\\*?[^{}]+?\}/g, '');
-  // Replace newlines and paragraph breaks
   text = text.replace(/\\par[d]?\b/gi, '\n');
   text = text.replace(/\\line\b/gi, '\n');
   text = text.replace(/\\tab\b/gi, '\t');
-  // Hex escape sequences like \'e9 -> character
   text = text.replace(/\\'([0-9a-fA-F]{2})/g, (_match, hex) => {
     try {
       return String.fromCharCode(parseInt(hex, 16));
@@ -18,11 +15,8 @@ export function stripRtf(rtf: string): string {
       return '';
     }
   });
-  // Strip all remaining RTF tags: \b, \i, \fs24, \cf0, etc.
   text = text.replace(/\\[a-zA-Z]+(-?\d+)? ?/g, '');
-  // Strip lingering curly braces
   text = text.replace(/[{}]/g, '');
-  // Clean up whitespace
   return text
     .split('\n')
     .map((line) => line.trimEnd())
@@ -32,30 +26,25 @@ export function stripRtf(rtf: string): string {
 }
 
 export function extractLegacyDocText(buffer: Buffer): string {
-  // Legacy Word 97-2003 binary format (.doc) contains raw ASCII and UTF-16LE strings.
-  // Extract continuous printable text blocks.
-  const str = buffer.toString('binary');
   const chunks: string[] = [];
-  
-  // Try UTF-16LE text extraction
   let utf16Buffer = '';
   for (let i = 0; i < buffer.length - 1; i += 2) {
     const charCode = buffer.readUInt16LE(i);
     if ((charCode >= 32 && charCode <= 126) || charCode === 10 || charCode === 13 || charCode === 9) {
       utf16Buffer += String.fromCharCode(charCode);
     } else {
-      if (utf16Buffer.trim().length >= 10) {
+      if (utf16Buffer.trim().length >= 8) {
         chunks.push(utf16Buffer.trim());
       }
       utf16Buffer = '';
     }
   }
-  if (utf16Buffer.trim().length >= 10) {
+  if (utf16Buffer.trim().length >= 8) {
     chunks.push(utf16Buffer.trim());
   }
 
-  // Try ASCII extraction if UTF-16LE yielded little
-  if (chunks.join('\n').length < 100) {
+  if (chunks.join('\n').length < 80) {
+    const str = buffer.toString('binary');
     const asciiMatches = str.match(/[A-Za-z0-9 ,.\-/:;()'"!?@#&*+=%]{8,}/g);
     if (asciiMatches && asciiMatches.length > 0) {
       return asciiMatches.join('\n').trim();
@@ -65,9 +54,97 @@ export function extractLegacyDocText(buffer: Buffer): string {
   return chunks.join('\n').trim();
 }
 
+export async function extractWithPython(
+  filePath: string,
+  pythonPath = 'D:\\Ninja AI\\data\\venv\\Scripts\\python.exe',
+): Promise<{ text: string; title: string }> {
+  const scriptPath = path.resolve(__dirname, '..', '..', 'python', 'doc_extractor.py');
+  const targetScript = fs.existsSync(scriptPath)
+    ? scriptPath
+    : path.resolve(process.cwd(), 'python', 'doc_extractor.py');
+
+  return new Promise((resolve, reject) => {
+    execFile(
+      pythonPath,
+      [targetScript, filePath],
+      { timeout: 30000, maxBuffer: 10 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(`Python doc extraction failed: ${stderr || err.message}`));
+          return;
+        }
+        try {
+          const res = JSON.parse(stdout.trim());
+          if (res.ok) {
+            resolve({ text: res.text, title: res.title });
+          } else {
+            reject(new Error(res.error || 'Unknown extraction error'));
+          }
+        } catch (parseErr) {
+          reject(new Error(`Failed to parse doc_extractor output: ${stdout.slice(0, 200)}`));
+        }
+      },
+    );
+  });
+}
+
+export async function parseDocumentFile(
+  filePath: string,
+  pythonPath?: string,
+): Promise<{ text: string; title: string }> {
+  const ext = path.extname(filePath).toLowerCase();
+  const title = path.basename(filePath, ext);
+
+  // For PDF files, use Python pypdf
+  if (ext === '.pdf') {
+    try {
+      return await extractWithPython(filePath, pythonPath);
+    } catch {
+      throw new Error(`Unable to extract text from PDF: ${path.basename(filePath)}`);
+    }
+  }
+
+  // For Word .docx files, use mammoth directly in Node
+  if (ext === '.docx') {
+    try {
+      const buffer = await fs.promises.readFile(filePath);
+      const res = await mammoth.extractRawText({ buffer });
+      return { text: res.value.trim(), title };
+    } catch {
+      return await extractWithPython(filePath, pythonPath);
+    }
+  }
+
+  // For Word .doc files, try python first, then binary fallback
+  if (ext === '.doc') {
+    try {
+      return await extractWithPython(filePath, pythonPath);
+    } catch {
+      const buffer = await fs.promises.readFile(filePath);
+      const text = extractLegacyDocText(buffer);
+      return { text, title };
+    }
+  }
+
+  // For RTF files, strip RTF syntax
+  if (ext === '.rtf') {
+    const raw = await fs.promises.readFile(filePath, 'utf-8');
+    return { text: stripRtf(raw), title };
+  }
+
+  // Plain text, markdown, json, csv
+  const buffer = await fs.promises.readFile(filePath);
+  let text = buffer.toString('utf-8');
+  if (text.includes('\uFFFD')) {
+    text = buffer.toString('latin1');
+  }
+  return { text: text.trim(), title };
+}
+
 export async function parseDocumentBuffer(
   buffer: Buffer,
   filename: string,
+  pythonPath?: string,
 ): Promise<{ text: string; title: string }> {
   const ext = path.extname(filename).toLowerCase();
   const title = path.basename(filename, ext);
@@ -76,68 +153,37 @@ export async function parseDocumentBuffer(
     return { text: '', title };
   }
 
-  try {
-    switch (ext) {
-      case '.pdf': {
-        const parser = new PDFParse({ data: buffer });
-        try {
-          const res = await parser.getText();
-          const text = res.text ? res.text.trim() : '';
-          return { text, title };
-        } finally {
-          await parser.destroy();
-        }
-      }
-
-      case '.docx': {
-        const result = await mammoth.extractRawText({ buffer });
-        const text = result.value ? result.value.trim() : '';
-        return { text, title };
-      }
-
-      case '.doc': {
-        // First try mammoth in case it is actually a modern docx renamed to .doc
-        try {
-          const mRes = await mammoth.extractRawText({ buffer });
-          if (mRes.value && mRes.value.trim().length > 50) {
-            return { text: mRes.value.trim(), title };
-          }
-        } catch {
-          // Fall through to binary extractor
-        }
-        const text = extractLegacyDocText(buffer);
-        return { text, title };
-      }
-
-      case '.rtf': {
-        const raw = buffer.toString('utf-8');
-        const text = stripRtf(raw);
-        return { text, title };
-      }
-
-      case '.txt':
-      case '.md':
-      case '.markdown':
-      case '.json':
-      case '.csv':
-      case '.html':
-      case '.xml':
-      default: {
-        // Plain text decoding (UTF-8, with fallback to latin1)
-        let text = buffer.toString('utf-8');
-        if (text.includes('\uFFFD')) {
-          text = buffer.toString('latin1');
-        }
-        return { text: text.trim(), title };
-      }
+  if (ext === '.docx') {
+    try {
+      const res = await mammoth.extractRawText({ buffer });
+      return { text: res.value.trim(), title };
+    } catch {
+      // fallback to python
     }
-  } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to parse ${filename}: ${errorMsg}`);
   }
-}
 
-export async function parseDocumentFile(filePath: string): Promise<{ text: string; title: string }> {
-  const buffer = await fs.promises.readFile(filePath);
-  return parseDocumentBuffer(buffer, path.basename(filePath));
+  if (ext === '.rtf') {
+    const raw = buffer.toString('utf-8');
+    return { text: stripRtf(raw), title };
+  }
+
+  if (ext === '.pdf' || ext === '.doc') {
+    const tempDir = path.join('D:\\Ninja AI\\data', 'temp');
+    await fs.promises.mkdir(tempDir, { recursive: true });
+    const tempFile = path.join(tempDir, `upload-${Date.now()}-${filename}`);
+    await fs.promises.writeFile(tempFile, buffer);
+    try {
+      const res = await parseDocumentFile(tempFile, pythonPath);
+      return { text: res.text, title };
+    } finally {
+      void fs.promises.unlink(tempFile).catch(() => {});
+    }
+  }
+
+  // Default plain text / markdown / json
+  let text = buffer.toString('utf-8');
+  if (text.includes('\uFFFD')) {
+    text = buffer.toString('latin1');
+  }
+  return { text: text.trim(), title };
 }

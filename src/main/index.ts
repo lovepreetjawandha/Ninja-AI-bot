@@ -264,6 +264,7 @@ async function openRegionSnip(): Promise<void> {
   });
 
   snipWin.setAlwaysOnTop(true, 'screen-saver');
+  snipWin.setContentProtection(true);
   loadWindowRoute(snipWin, 'snip');
 
   snipWin.on('closed', () => {

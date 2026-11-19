@@ -67,6 +67,77 @@ let pendingSnipBackground: string | null = null;
 let savedExpandedBounds: Electron.Rectangle | null = null;
 let isOverlayMinimized = false;
 let lastAutoAnswerAt = 0;
+let lastAutoAnsweredTranscriptId: string | null = null;
+let lastAutoAnsweredText: string | null = null;
+let autoAnswerDebounceTimer: NodeJS.Timeout | null = null;
+let lastSystemSpeechTimestamp = 0;
+
+function scheduleAutoAnswerEvaluation(): void {
+  if (!storeManager) return;
+  const state = storeManager.getState();
+  if (!state.settings.session.autoAnswer) return;
+
+  if (autoAnswerDebounceTimer) {
+    clearTimeout(autoAnswerDebounceTimer);
+    autoAnswerDebounceTimer = null;
+  }
+
+  const minSilenceMs = 1500;
+  const checkDelayMs = 1600;
+
+  autoAnswerDebounceTimer = setTimeout(() => {
+    autoAnswerDebounceTimer = null;
+    const curState = storeManager.getState();
+    if (!curState.settings.session.autoAnswer) return;
+
+    // If an active stream is currently generating tokens, do not interrupt;
+    // when the active stream completes, its .then/.catch handler calls scheduleAutoAnswerEvaluation()
+    if (activeStreams.size > 0) return;
+
+    const activeId = curState.activeSessionId ?? curState.sessions[0]?.id;
+    const curSession = curState.sessions.find((s) => s.id === activeId);
+    if (!curSession || curSession.transcripts.length === 0) return;
+
+    const now = Date.now();
+    const silenceMs = now - lastSystemSpeechTimestamp;
+
+    // If the speaker is still speaking or silence interval has not elapsed, reschedule to recheck
+    if (silenceMs < minSilenceMs) {
+      const waitRemaining = Math.max(400, minSilenceMs - silenceMs + 100);
+      autoAnswerDebounceTimer = setTimeout(() => scheduleAutoAnswerEvaluation(), waitRemaining);
+      return;
+    }
+
+    const sysTranscripts = curSession.transcripts.filter((t) => t.channel === 'system');
+    if (sysTranscripts.length === 0) return;
+    const latestSys = sysTranscripts[sysTranscripts.length - 1];
+
+    const shouldAuto = shouldTriggerAutoAnswer({
+      enabled: curState.settings.session.autoAnswer,
+      isStreaming: activeStreams.size > 0,
+      entry: latestSys,
+      lastAutoTriggeredAt: lastAutoAnswerAt,
+      cooldownMs: Math.min(curState.settings.session.autoAnswerCooldownMs || 2500, 2500),
+      recentSpeakerSilenceMs: silenceMs,
+      minSilenceMs,
+      nowMs: now,
+      lastAnsweredTranscriptId: lastAutoAnsweredTranscriptId,
+      lastAnsweredText: lastAutoAnsweredText,
+    });
+
+    if (shouldAuto) {
+      lastAutoAnswerAt = now;
+      lastAutoAnsweredTranscriptId = latestSys.id;
+      lastAutoAnsweredText = latestSys.text.trim();
+      logger.info('AutoAnswer', `Triggering auto-answer for question: "${latestSys.text.slice(0, 100)}"`);
+      executeOllamaAsk({
+        sessionId: activeId,
+        question: latestSys.text.trim(),
+        autoTriggered: true,
+      });
+    }
+  }, checkDelayMs);
+}
 
 const activeStreams = new Map<string, AbortController>();
 let storeManager: LocalStoreManager;
@@ -353,6 +424,16 @@ function executeOllamaAsk(payload: {
     }
   }
 
+  // Mark latest system transcript as answered if user manually triggers an answer
+  if (!payload.autoTriggered && session) {
+    const sysTranscripts = session.transcripts.filter((t) => t.channel === 'system');
+    if (sysTranscripts.length > 0) {
+      const latestSys = sysTranscripts[sysTranscripts.length - 1];
+      lastAutoAnsweredTranscriptId = latestSys.id;
+      lastAutoAnsweredText = latestSys.text.trim();
+    }
+  }
+
   const allImages: string[] = [];
   if (Array.isArray(payload.images)) {
     for (const img of payload.images) {
@@ -489,6 +570,7 @@ function executeOllamaAsk(payload: {
         durationMs: res.durationMs,
       } satisfies OllamaStreamEvent);
       logger.info('Ollama', `Completed stream ${requestId} in ${res.durationMs}ms`);
+      scheduleAutoAnswerEvaluation();
     })
     .catch((err) => {
       activeStreams.delete(requestId);
@@ -525,6 +607,7 @@ function executeOllamaAsk(payload: {
         requestId,
         error: errMessage,
       } satisfies OllamaStreamEvent);
+      scheduleAutoAnswerEvaluation();
     });
 
   return { requestId, turn };
@@ -659,9 +742,6 @@ function setupTray(): void {
   tray.on('click', () => toggleOverlayVisibility());
 }
 
-let autoAnswerDebounceTimer: NodeJS.Timeout | null = null;
-let lastSystemSpeechTimestamp = 0;
-
 function wireSidecarEvents(): void {
   sidecar.onEvent((evt) => {
     if (evt.type === 'status') {
@@ -669,11 +749,10 @@ function wireSidecarEvents(): void {
     } else if (evt.type === 'level') {
       if (evt.systemSpeaking) {
         lastSystemSpeechTimestamp = Date.now();
-        // Postpone auto-answer while system speaker is actively speaking
-        if (autoAnswerDebounceTimer) {
-          clearTimeout(autoAnswerDebounceTimer);
-          autoAnswerDebounceTimer = null;
-        }
+      }
+      if (evt.micSpeaking && autoAnswerDebounceTimer) {
+        clearTimeout(autoAnswerDebounceTimer);
+        autoAnswerDebounceTimer = null;
       }
       broadcast('stt:level', {
         mic: evt.mic,
@@ -695,7 +774,7 @@ function wireSidecarEvents(): void {
       };
 
       let activeEntry: TranscriptEntry = entry;
-      const updatedState = storeManager.update((state) => {
+      storeManager.update((state) => {
         const activeId = state.activeSessionId ?? state.sessions[0]?.id;
         return {
           ...state,
@@ -713,54 +792,12 @@ function wireSidecarEvents(): void {
       });
       broadcast('stt:transcript', activeEntry);
 
-      // Intelligent Auto-Answer: accumulate speech, account for natural pauses, and verify question completeness
+      // Intelligent Auto-Answer: triggers seamlessly for 1st, 2nd, 3rd and subsequent questions
       if (evt.channel === 'system') {
         lastSystemSpeechTimestamp = Date.now();
-        if (autoAnswerDebounceTimer) {
-          clearTimeout(autoAnswerDebounceTimer);
-          autoAnswerDebounceTimer = null;
-        }
-
-        const autoEnabled = updatedState.settings.session.autoAnswer;
-        if (autoEnabled && activeStreams.size === 0) {
-          const debounceDelayMs = 2000;
-          autoAnswerDebounceTimer = setTimeout(() => {
-            autoAnswerDebounceTimer = null;
-            const curState = storeManager.getState();
-            if (!curState.settings.session.autoAnswer || activeStreams.size > 0) return;
-
-            const activeId = curState.activeSessionId ?? curState.sessions[0]?.id;
-            const curSession = curState.sessions.find((s) => s.id === activeId);
-            if (!curSession || curSession.transcripts.length === 0) return;
-
-            const latest = curSession.transcripts[curSession.transcripts.length - 1];
-            if (latest.channel !== 'system') return;
-
-            const now = Date.now();
-            const silenceMs = now - lastSystemSpeechTimestamp;
-            const shouldAuto = shouldTriggerAutoAnswer({
-              enabled: curState.settings.session.autoAnswer,
-              isStreaming: activeStreams.size > 0,
-              entry: latest,
-              lastAutoTriggeredAt: lastAutoAnswerAt,
-              cooldownMs: curState.settings.session.autoAnswerCooldownMs,
-              recentSpeakerSilenceMs: silenceMs,
-              minSilenceMs: 1800,
-              nowMs: now,
-            });
-
-            if (shouldAuto) {
-              lastAutoAnswerAt = now;
-              executeOllamaAsk({
-                sessionId: activeId,
-                question: '',
-                autoTriggered: true,
-              });
-            }
-          }, debounceDelayMs);
-        }
+        scheduleAutoAnswerEvaluation();
       } else if (evt.channel === 'mic') {
-        // If candidate speaks on microphone, cancel any pending auto-answer timer
+        // If candidate speaks on microphone, pause auto-answer so we never interrupt them
         if (autoAnswerDebounceTimer) {
           clearTimeout(autoAnswerDebounceTimer);
           autoAnswerDebounceTimer = null;

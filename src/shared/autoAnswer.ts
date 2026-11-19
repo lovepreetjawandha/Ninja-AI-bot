@@ -14,19 +14,30 @@ export interface AutoAnswerCheckInput {
    */
   recentSpeakerSilenceMs?: number;
   minSilenceMs?: number;
+  lastAnsweredTranscriptId?: string | null;
+  lastAnsweredText?: string | null;
 }
 
 /**
  * Evaluates whether an incoming system audio utterance should trigger an autonomous AI answer.
  * Requires:
  * 1. Auto-answer enabled, no active stream running, and channel is 'system' (interviewer).
- * 2. Utterance outside cooldown window.
- * 3. Speaker has finished speaking (debounce silence interval satisfied).
- * 4. Statement is a complete, coherent question or technical prompt (not fragmented speech, trailing conjunction, or filler).
+ * 2. Utterance has not already been answered previously.
+ * 3. Utterance outside cooldown window.
+ * 4. Speaker has finished speaking (debounce silence interval satisfied).
+ * 5. Statement is a complete, coherent question or technical prompt (not fragmented speech, trailing conjunction, or filler).
  */
 export function shouldTriggerAutoAnswer(input: AutoAnswerCheckInput): boolean {
   if (!input.enabled || input.isStreaming) return false;
   if (!input.entry.isFinal || input.entry.channel !== 'system') return false;
+
+  // Prevent re-answering the exact same statement or duplicate transcript ID
+  if (
+    (input.lastAnsweredTranscriptId && input.entry.id === input.lastAnsweredTranscriptId) ||
+    (input.lastAnsweredText && input.entry.text.trim().toLowerCase() === input.lastAnsweredText.trim().toLowerCase())
+  ) {
+    return false;
+  }
 
   const now = input.nowMs ?? Date.now();
   if (input.lastAutoTriggeredAt > 0 && now - input.lastAutoTriggeredAt < input.cooldownMs) {
@@ -35,7 +46,7 @@ export function shouldTriggerAutoAnswer(input: AutoAnswerCheckInput): boolean {
 
   // Check if debounce silence interval is satisfied
   if (input.recentSpeakerSilenceMs !== undefined) {
-    const minSilence = input.minSilenceMs ?? 1800;
+    const minSilence = input.minSilenceMs ?? 1500;
     if (input.recentSpeakerSilenceMs < minSilence) {
       return false;
     }

@@ -101,19 +101,43 @@ const DANGLING_TRAILING_WORDS = new Set([
 const FILLER_PATTERNS = [
   /^(ok|okay|yeah|yes|sure|right|cool|great|yep|nope|no|fine|alright)[.?!]?$/i,
   /^(hello|hi|hey|good morning|good afternoon|good evening)[.?!,]?$/i,
-  /^(can you hear me|am i audible|are you there|you there)[.?!]?$/i,
+  /^(hello|hi|hey)?[,\s]*(can you hear me|am i audible|are you there|you there)[.?!]?$/i,
   /^(thank you|thanks|thanks a lot|thank you so much)[.?!]?$/i,
   /^(i see|got it|makes sense|understood|copy that|sounds good|no problem|perfect)[.?!]?$/i,
   /^(one second|one moment|just a second|wait a second|let me check|let me see)[.?!]?$/i,
 ];
 
-const QUESTION_OR_PROMPT_PREFIXES = /^(can|could|would|will|how|what|why|where|when|who|which|explain|describe|tell me|walk me through|walk us through|is it|is there|are there|have you|do you|did you|in your experience|in your opinion|design|implement|write a|write an|compare|give an example|suppose|imagine|let's say)\b/i;
+const LEADING_TRANSITION_PREFIXES =
+  /^(okay|ok|great|cool|right|awesome|alright|got it|understood|makes sense|so|and|next|also|now|furthermore|additionally|moving on|moving to the next question|following up on that|second question|third question|next question|another question is|quick question)[,.:;!\s-]+/i;
 
-const QUESTION_IN_SENTENCE_PATTERNS = /\b(how would you|what would you|how do you|how should|what is the difference|can you tell|walk through|suppose that|imagine that|let's say|scenario where|in your opinion|trade-offs? between|best practices? for)\b/i;
+/**
+ * Strips leading conversational transitions from the start of an interviewer statement.
+ * E.g. "Okay, so how do you handle concurrency?" -> "how do you handle concurrency?"
+ */
+export function stripLeadingTransitions(text: string): string {
+  let cur = text.trim();
+  let changed = true;
+  while (changed) {
+    const next = cur.replace(LEADING_TRANSITION_PREFIXES, '').trim();
+    if (next !== cur && next.length > 0) {
+      cur = next;
+    } else {
+      changed = false;
+    }
+  }
+  return cur;
+}
+
+const QUESTION_OR_PROMPT_PREFIXES =
+  /^(can|could|would|will|how|what|why|where|when|who|which|explain|describe|tell me|tell us|walk me through|walk us through|talk about|discuss|elaborate on|give me|give us|share your|is it|is there|are there|have you|do you|did you|in your experience|in your opinion|design|implement|write a|write an|compare|give an example|suppose|imagine|let's say|what about|how about|what if|how come|why should|why would|why did|why do|how does|how did|how can|how might|what does|what are|what is|what was|what would)\b/i;
+
+const QUESTION_IN_SENTENCE_PATTERNS =
+  /\b(how (would|do|did|can|should|could|does|might) (you|we|it|they)|what (is|are|was|were|would|do|does|did) (the|your|a|an)|what about|how about|what if|why (did|do|does|would|should) (you|we|it)|can (you|we) (explain|describe|tell|walk|elaborate|share|clarify|discuss|talk|show|provide|implement|give|design)|could (you|we) (explain|describe|tell|walk|elaborate|share|clarify|discuss|talk|show|provide|implement|give|design)|would you (mind|say|recommend|prefer)|tell (me|us) (about|how|why)|walk (me|us) through|explain (how|why|what|the)|difference between|pros and cons of|trade-offs? between|best practices? for|your thoughts on|experience with|familiar with|approach to)\b/i;
 
 /**
  * Analyzes whether an accumulated statement represents a complete, coherent question or prompt
  * rather than fragmented speech, filler, or a phrase cut off mid-sentence.
+ * Handles transitions on 2nd, 3rd, and follow-up interview questions across conversational speech.
  */
 export function isCompleteQuestionOrPrompt(text: string): { isComplete: boolean; reason: string } {
   const trimmed = text.trim();
@@ -121,7 +145,7 @@ export function isCompleteQuestionOrPrompt(text: string): { isComplete: boolean;
     return { isComplete: false, reason: 'empty' };
   }
 
-  // 1. Check for conversational filler / acknowledgments / greetings
+  // 1. Check for pure conversational filler / acknowledgments / greetings
   for (const pattern of FILLER_PATTERNS) {
     if (pattern.test(trimmed)) {
       return { isComplete: false, reason: 'filler_or_greeting' };
@@ -130,41 +154,57 @@ export function isCompleteQuestionOrPrompt(text: string): { isComplete: boolean;
 
   // Split into words, cleaning punctuation for end-of-word checks
   const words = trimmed.split(/\s+/).filter(Boolean);
-  if (words.length < 3 || trimmed.length < 14) {
+  if (words.length < 3 || trimmed.length < 10) {
     return { isComplete: false, reason: 'too_short' };
   }
 
   // 2. Check for trailing dangling prepositions, conjunctions, or articles (e.g. "Can you explain how")
   const lastWordRaw = words[words.length - 1];
   const lastWordClean = lastWordRaw.toLowerCase().replace(/[^a-z]/g, '');
-
   if (DANGLING_TRAILING_WORDS.has(lastWordClean)) {
     return { isComplete: false, reason: 'dangling_conjunction_or_preposition' };
   }
 
-  // 3. Question mark check (if it ends with '?', it's a strongly indicated question)
+  // 3. Strip leading conversational transitions (e.g. "Great. Next question: ...", "Okay, so ...", "Moving on, ...")
+  const cleaned = stripLeadingTransitions(trimmed);
+  const cleanedWords = cleaned.split(/\s+/).filter(Boolean);
+
+  // 4. Question mark check (if it ends with '?', it's a strongly indicated question)
   if (trimmed.endsWith('?')) {
-    // Make sure it's not just a tiny question like "You there?"
     if (words.length >= 3) {
       return { isComplete: true, reason: 'question_mark' };
     }
   }
 
-  // 4. Starts with a question/prompt prefix (e.g. "Explain...", "How would you...", "Can you...")
-  if (QUESTION_OR_PROMPT_PREFIXES.test(trimmed)) {
-    // If it has substantial length (e.g. at least 4 words) and doesn't dangle
-    if (words.length >= 4) {
-      return { isComplete: true, reason: 'question_prefix' };
+  // 5. Starts with a question/prompt prefix on cleaned text (e.g. "How would you...", "Explain...", "Tell me about...")
+  if (cleanedWords.length >= 4 && QUESTION_OR_PROMPT_PREFIXES.test(cleaned)) {
+    return { isComplete: true, reason: 'question_prefix' };
+  }
+
+  // 6. Contains recognized technical/interview question patterns in sentence
+  if (words.length >= 4 && (QUESTION_IN_SENTENCE_PATTERNS.test(cleaned) || QUESTION_IN_SENTENCE_PATTERNS.test(trimmed))) {
+    return { isComplete: true, reason: 'sentence_question_pattern' };
+  }
+
+  // 7. Multi-sentence evaluation: if any sentence inside the statement is a complete question/prompt
+  const sentences = trimmed.split(/(?<=[.?!])\s+/).filter((s) => s.trim().length > 0);
+  if (sentences.length > 1) {
+    for (const sent of sentences) {
+      const sentClean = stripLeadingTransitions(sent.trim());
+      const sentWords = sentClean.split(/\s+/).filter(Boolean);
+      if (sentWords.length >= 3) {
+        if (sentClean.endsWith('?')) {
+          return { isComplete: true, reason: 'multi_sentence_question_mark' };
+        }
+        if (sentWords.length >= 4 && QUESTION_OR_PROMPT_PREFIXES.test(sentClean)) {
+          return { isComplete: true, reason: 'multi_sentence_question_prefix' };
+        }
+        if (sentWords.length >= 4 && QUESTION_IN_SENTENCE_PATTERNS.test(sentClean)) {
+          return { isComplete: true, reason: 'multi_sentence_pattern' };
+        }
+      }
     }
   }
 
-  // 5. Contains recognized technical/interview question patterns in sentence
-  if (QUESTION_IN_SENTENCE_PATTERNS.test(trimmed)) {
-    if (words.length >= 5) {
-      return { isComplete: true, reason: 'sentence_question_pattern' };
-    }
-  }
-
-  // 6. Otherwise, if it has no question marker, it's conversational context or a statement, not an active prompt
   return { isComplete: false, reason: 'not_a_question_or_prompt' };
 }

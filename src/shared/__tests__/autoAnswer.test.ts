@@ -140,4 +140,54 @@ describe('autoAnswer trigger logic', () => {
       }),
     ).toBe(true);
   });
+
+  it('triggers for 2nd and 3rd distinct questions while skipping already-answered transcript', () => {
+    const question1 = {
+      id: 'tr-q1',
+      channel: 'system' as const,
+      text: 'Can you explain how consistent hashing works in distributed caches?',
+      timestampMs: 10000,
+      isFinal: true,
+    };
+
+    const question2 = {
+      id: 'tr-q2',
+      channel: 'system' as const,
+      text: 'Okay, so how do you handle partition rebalancing?',
+      timestampMs: 24000,
+      isFinal: true,
+    };
+
+    // Question 1 was already answered: do NOT re-trigger
+    expect(
+      shouldTriggerAutoAnswer({
+        enabled: true,
+        isStreaming: false,
+        entry: question1,
+        lastAutoTriggeredAt: 10000,
+        cooldownMs: 2500,
+        nowMs: 24000,
+        recentSpeakerSilenceMs: 2000,
+        minSilenceMs: 1500,
+        lastAnsweredTranscriptId: 'tr-q1',
+        lastAnsweredText: question1.text,
+      }),
+    ).toBe(false);
+
+    // Question 2 is a new distinct question arriving after previous answer completed: trigger!
+    expect(
+      shouldTriggerAutoAnswer({
+        enabled: true,
+        isStreaming: false,
+        entry: question2,
+        lastAutoTriggeredAt: 10000,
+        cooldownMs: 2500,
+        nowMs: 26000,
+        recentSpeakerSilenceMs: 2000,
+        minSilenceMs: 1500,
+        lastAnsweredTranscriptId: 'tr-q1',
+        lastAnsweredText: question1.text,
+      }),
+    ).toBe(true);
+  });
 });

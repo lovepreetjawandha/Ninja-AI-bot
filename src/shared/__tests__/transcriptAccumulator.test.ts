@@ -163,6 +163,40 @@ describe('transcriptAccumulator', () => {
       expect(isCompleteQuestionOrPrompt('Sounds good.').isComplete).toBe(false);
     });
 
+    it('recognizes 2nd, 3rd, and subsequent interview questions with conversational transitions', () => {
+      expect(
+        isCompleteQuestionOrPrompt('Okay, so how do you handle concurrency in Go?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Great answer. Next question: what is the CAP theorem?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('And what about Kafka message ordering?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Moving on to the third question, why should we use gRPC instead of REST?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Following up on that, tell me about a time you optimized database queries.').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Understood. Could you explain the difference between processes and threads?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Cool. How would you design a distributed cache?').isComplete,
+      ).toBe(true);
+
+      expect(
+        isCompleteQuestionOrPrompt('Right. What are the best practices for handling database connections?').isComplete,
+      ).toBe(true);
+    });
+
     it('rejects general non-question statements lacking actionable prompt context', () => {
       expect(
         isCompleteQuestionOrPrompt('We will take a short break after this section.').isComplete,

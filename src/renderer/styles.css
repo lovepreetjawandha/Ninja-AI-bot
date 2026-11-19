@@ -22,41 +22,68 @@ body,
 }
 
 /* Screen Share Stealth Cursor Invariants:
-   Keep mouse cursor visually neutral (standard pointer arrow) everywhere in HUD/Overlay.
-   Prevents I-beam cursor on text, grab/grabbing hand on drag, and unusual pointers during screen sharing. */
+   Keep mouse cursor strictly neutral (standard default arrow pointer) everywhere across the application:
+   - All dashboard sections
+   - All overlay sections
+   - Textarea and input fields (NEVER I-beam text selection cursor during hover, focus, or typing)
+   - Text, titles, paragraphs, code blocks, markdown, and labels
+   - Buttons, links, selects, and interactive controls (NEVER hand/pointer or grab/grabbing)
+   - Drag-and-drop zones and drag handles
+*/
+*,
+*::before,
+*::after,
 html,
 body,
 #root,
-header,
-header:hover,
-header:active,
-.app-drag,
-.app-drag:hover,
-.app-drag:active,
-.ninja-markdown,
-.ninja-markdown *,
+input,
+textarea,
+button,
+select,
+option,
+optgroup,
+label,
+a,
 p,
 span,
 div,
+header,
+footer,
+section,
+main,
+aside,
+table,
+thead,
+tbody,
+tr,
+th,
+td,
+ul,
+ol,
+li,
 h1,
 h2,
 h3,
 h4,
-li,
-td,
-th,
-button,
-select,
-label,
-a {
+h5,
+h6,
+kbd,
+code,
+pre,
+[contenteditable="true"],
+.app-drag,
+.app-drag:hover,
+.app-drag:active,
+.app-no-drag,
+.ninja-markdown,
+.ninja-markdown * {
   cursor: default !important;
 }
 
-/* Allow text cursor ONLY in interactive text fields where the user explicitly types */
-input,
-textarea,
-[contenteditable="true"] {
-  cursor: text !important;
+/* Snip screen capture overlay allows crosshair for bounding-box region selection */
+.ninja-snip-canvas,
+.ninja-snip-canvas * {
+  cursor: crosshair !important;
 }
 
 .app-drag {

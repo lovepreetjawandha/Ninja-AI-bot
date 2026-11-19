@@ -199,12 +199,125 @@ export async function listOllamaModels(
   }
 }
 
+export interface RateLimitInfo {
+  isRateLimit: boolean;
+  retryAfterMs?: number;
+  limit?: string;
+  used?: string;
+  requested?: string;
+}
+
+export function parseRateLimitDetails(
+  status: number,
+  headers?: Headers,
+  bodyText?: string,
+): RateLimitInfo {
+  const isRateLimit = status === 429 || (bodyText ? /rate_limit_exceeded|rate limit reached/i.test(bodyText) : false);
+  if (!isRateLimit) {
+    return { isRateLimit: false };
+  }
+
+  let retryAfterMs: number | undefined;
+
+  // 1. Check HTTP Headers if present
+  if (headers) {
+    const retryAfter = headers.get('retry-after');
+    if (retryAfter) {
+      const parsedSec = parseFloat(retryAfter);
+      if (!isNaN(parsedSec)) {
+        retryAfterMs = Math.ceil(parsedSec * 1000);
+      } else {
+        const dateMs = Date.parse(retryAfter);
+        if (!isNaN(dateMs)) {
+          retryAfterMs = Math.max(0, dateMs - Date.now());
+        }
+      }
+    }
+
+    if (!retryAfterMs) {
+      const resetTokens = headers.get('x-ratelimit-reset-tokens') || headers.get('x-ratelimit-reset-requests');
+      if (resetTokens) {
+        const m = resetTokens.match(/([0-9]+(?:\.[0-9]+)?)\s*(s|sec|seconds|ms)?/i);
+        if (m) {
+          const val = parseFloat(m[1]);
+          const unit = m[2]?.toLowerCase();
+          retryAfterMs = unit === 'ms' ? Math.ceil(val) : Math.ceil(val * 1000);
+        }
+      }
+    }
+  }
+
+  // 2. Check Body Text (e.g. Groq error format: "Please try again in 8.04s.")
+  if (!retryAfterMs && bodyText) {
+    const match = bodyText.match(/(?:try again in|retry after|resets in)\s*([0-9]+(?:\.[0-9]+)?)\s*(s|sec|seconds|ms)?/i);
+    if (match) {
+      const val = parseFloat(match[1]);
+      const unit = match[2]?.toLowerCase();
+      retryAfterMs = unit === 'ms' ? Math.ceil(val) : Math.ceil(val * 1000);
+    }
+  }
+
+  // Add 500ms safety margin to avoid hitting rate-limit window edge
+  if (retryAfterMs !== undefined && retryAfterMs > 0) {
+    retryAfterMs += 500;
+  }
+
+  // Extract limit metrics if available
+  let limit: string | undefined;
+  let used: string | undefined;
+  let requested: string | undefined;
+  if (bodyText) {
+    const lMatch = bodyText.match(/Limit:\s*([0-9]+)/i);
+    const uMatch = bodyText.match(/Used:\s*([0-9]+)/i);
+    const rMatch = bodyText.match(/Requested:\s*([0-9]+)/i);
+    if (lMatch) limit = lMatch[1];
+    if (uMatch) used = uMatch[1];
+    if (rMatch) requested = rMatch[1];
+  }
+
+  return {
+    isRateLimit: true,
+    retryAfterMs,
+    limit,
+    used,
+    requested,
+  };
+}
+
+export function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      return reject(new DOMException('The user aborted a request.', 'AbortError'));
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('The user aborted a request.', 'AbortError'));
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export interface StreamOllamaChatParams {
   settings: Pick<OllamaSettings, 'mode' | 'localBaseUrl' | 'cloudBaseUrl' | 'cloudApiKey' | 'temperature'>;
   model: string;
   messages: OllamaChatMessage[];
   onDelta: (delta: { content?: string; thinking?: string }) => void;
   onMalformedLine?: (line: string) => void;
+  onRetry?: (info: {
+    attempt: number;
+    maxRetries: number;
+    delayMs: number;
+    message: string;
+  }) => void;
+  maxRetries?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
@@ -244,100 +357,161 @@ export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<
   const startedAt = Date.now();
   const baseUrl = resolveOllamaBaseUrl(params.settings);
   const useOpenAi = isOpenAiCompatible(baseUrl);
+  const maxRetries = params.maxRetries ?? 3;
+  let attempt = 0;
 
-  let response: Response;
-  if (useOpenAi) {
-    const endpoint = baseUrl.endsWith('/v1') || baseUrl.includes('/v1/')
-      ? `${baseUrl}/chat/completions`
-      : `${baseUrl}/v1/chat/completions`;
+  while (true) {
+    if (params.signal?.aborted) {
+      throw new DOMException('The user aborted a request.', 'AbortError');
+    }
 
-    const openAiMessages = params.messages.map((m) => {
-      if (m.images && m.images.length > 0) {
+    let response: Response;
+    if (useOpenAi) {
+      const endpoint = baseUrl.endsWith('/v1') || baseUrl.includes('/v1/')
+        ? `${baseUrl}/chat/completions`
+        : `${baseUrl}/v1/chat/completions`;
+
+      const openAiMessages = params.messages.map((m) => {
+        if (m.images && m.images.length > 0) {
+          return {
+            role: m.role,
+            content: [
+              { type: 'text', text: m.content || '' },
+              ...m.images.map((img) => ({
+                type: 'image_url',
+                image_url: {
+                  url: img.startsWith('data:') ? img : `data:image/png;base64,${img}`,
+                },
+              })),
+            ],
+          };
+        }
         return {
           role: m.role,
-          content: [
-            { type: 'text', text: m.content || '' },
-            ...m.images.map((img) => ({
-              type: 'image_url',
-              image_url: {
-                url: img.startsWith('data:') ? img : `data:image/png;base64,${img}`,
-              },
-            })),
-          ],
+          content: m.content,
         };
-      }
-      return {
-        role: m.role,
-        content: m.content,
-      };
-    });
+      });
 
-    response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: buildOllamaHeaders(params.settings),
-      body: JSON.stringify({
-        model: params.model,
-        messages: openAiMessages,
-        stream: true,
-        temperature: params.settings.temperature,
-      }),
-      signal: params.signal,
-    });
-  } else {
-    response = await fetchImpl(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: buildOllamaHeaders(params.settings),
-      body: JSON.stringify({
-        model: params.model,
-        messages: params.messages,
-        stream: true,
-        options: {
+      response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: buildOllamaHeaders(params.settings),
+        body: JSON.stringify({
+          model: params.model,
+          messages: openAiMessages,
+          stream: true,
           temperature: params.settings.temperature,
-        },
-      }),
-      signal: params.signal,
-    });
-  }
+        }),
+        signal: params.signal,
+      });
+    } else {
+      response = await fetchImpl(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: buildOllamaHeaders(params.settings),
+        body: JSON.stringify({
+          model: params.model,
+          messages: params.messages,
+          stream: true,
+          options: {
+            temperature: params.settings.temperature,
+          },
+        }),
+        signal: params.signal,
+      });
+    }
 
-  if (!response.ok) {
-    const errText = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
-    throw new Error(`Chat completion failed (${response.status}): ${errText || response.statusText}`);
-  }
+    if (response.status === 429) {
+      const errText = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
+      const rlInfo = parseRateLimitDetails(429, response.headers, errText);
 
-  if (!response.body) {
-    throw new Error('Response stream was empty.');
-  }
+      if (attempt < maxRetries && !params.signal?.aborted) {
+        attempt++;
+        const backoffMs = Math.min(
+          20000,
+          Math.max(1000, rlInfo.retryAfterMs ?? (2000 * Math.pow(2, attempt - 1) + Math.random() * 500))
+        );
+        const retrySec = (backoffMs / 1000).toFixed(1);
+        const retryMessage = `Rate limit reached for model \`${params.model}\`. Retrying automatically in ${retrySec}s (attempt ${attempt}/${maxRetries})...`;
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let content = '';
-  let thinking = '';
+        params.onRetry?.({
+          attempt,
+          maxRetries,
+          delayMs: backoffMs,
+          message: retryMessage,
+        });
 
-  const processLine = (line: string) => {
-    let trimmed = line.trim();
-    if (!trimmed) return;
-
-    if (useOpenAi) {
-      if (trimmed.startsWith('data: ')) {
-        trimmed = trimmed.slice(6).trim();
+        await sleepWithSignal(backoffMs, params.signal);
+        continue;
+      } else {
+        const waitHint = rlInfo.retryAfterMs
+          ? `Please wait ${(rlInfo.retryAfterMs / 1000).toFixed(1)}s before retrying.`
+          : 'Please wait a moment before trying again.';
+        const cleanErr = `API Rate limit reached (429) for ${params.model}. ${waitHint}\n\n${errText.slice(0, 320)}`;
+        throw new Error(cleanErr);
       }
-      if (trimmed === '[DONE]') {
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
+      throw new Error(`Chat completion failed (${response.status}): ${errText || response.statusText}`);
+    }
+
+    if (!response.body) {
+      throw new Error('Response stream was empty.');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
+    let thinking = '';
+
+    const processLine = (line: string) => {
+      let trimmed = line.trim();
+      if (!trimmed) return;
+
+      if (useOpenAi) {
+        if (trimmed.startsWith('data: ')) {
+          trimmed = trimmed.slice(6).trim();
+        }
+        if (trimmed === '[DONE]') {
+          return;
+        }
+        let parsed: RawOpenAiChatChunk;
+        try {
+          parsed = JSON.parse(trimmed) as RawOpenAiChatChunk;
+        } catch {
+          params.onMalformedLine?.(trimmed);
+          return;
+        }
+        if (parsed.error?.message) {
+          throw new Error(`API error: ${parsed.error.message}`);
+        }
+        const delta = parsed.choices?.[0]?.delta;
+        const contentDelta = delta?.content ?? '';
+        const thinkingDelta = delta?.reasoning_content ?? delta?.reasoning ?? '';
+        if (contentDelta || thinkingDelta) {
+          content += contentDelta;
+          thinking += thinkingDelta;
+          params.onDelta({
+            ...(contentDelta ? { content: contentDelta } : {}),
+            ...(thinkingDelta ? { thinking: thinkingDelta } : {}),
+          });
+        }
         return;
       }
-      let parsed: RawOpenAiChatChunk;
+
+      let parsed: RawOllamaChatChunk;
       try {
-        parsed = JSON.parse(trimmed) as RawOpenAiChatChunk;
+        parsed = JSON.parse(trimmed) as RawOllamaChatChunk;
       } catch {
         params.onMalformedLine?.(trimmed);
         return;
       }
-      if (parsed.error?.message) {
-        throw new Error(`API error: ${parsed.error.message}`);
+      if (parsed.error) {
+        throw new Error(`Ollama error: ${parsed.error}`);
       }
-      const delta = parsed.choices?.[0]?.delta;
-      const contentDelta = delta?.content ?? '';
-      const thinkingDelta = delta?.reasoning_content ?? delta?.reasoning ?? '';
+      const contentDelta = parsed.message?.content ?? '';
+      const thinkingDelta = parsed.message?.thinking ?? '';
       if (contentDelta || thinkingDelta) {
         content += contentDelta;
         thinking += thinkingDelta;
@@ -346,51 +520,29 @@ export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<
           ...(thinkingDelta ? { thinking: thinkingDelta } : {}),
         });
       }
-      return;
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex !== -1) {
+        const line = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        processLine(line);
+        newlineIndex = buffer.indexOf('\n');
+      }
     }
 
-    let parsed: RawOllamaChatChunk;
-    try {
-      parsed = JSON.parse(trimmed) as RawOllamaChatChunk;
-    } catch {
-      params.onMalformedLine?.(trimmed);
-      return;
+    if (buffer.trim().length > 0) {
+      processLine(buffer);
     }
-    if (parsed.error) {
-      throw new Error(`Ollama error: ${parsed.error}`);
-    }
-    const contentDelta = parsed.message?.content ?? '';
-    const thinkingDelta = parsed.message?.thinking ?? '';
-    if (contentDelta || thinkingDelta) {
-      content += contentDelta;
-      thinking += thinkingDelta;
-      params.onDelta({
-        ...(contentDelta ? { content: contentDelta } : {}),
-        ...(thinkingDelta ? { thinking: thinkingDelta } : {}),
-      });
-    }
-  };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newlineIndex = buffer.indexOf('\n');
-    while (newlineIndex !== -1) {
-      const line = buffer.slice(0, newlineIndex);
-      buffer = buffer.slice(newlineIndex + 1);
-      processLine(line);
-      newlineIndex = buffer.indexOf('\n');
-    }
+    return {
+      content,
+      thinking,
+      durationMs: Date.now() - startedAt,
+    };
   }
-
-  if (buffer.trim().length > 0) {
-    processLine(buffer);
-  }
-
-  return {
-    content,
-    thinking,
-    durationMs: Date.now() - startedAt,
-  };
 }

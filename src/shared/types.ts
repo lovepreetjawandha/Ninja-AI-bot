@@ -138,11 +138,17 @@ export interface OllamaChatMessage {
 }
 
 export interface OllamaStreamEvent {
-  type: 'chunk' | 'done' | 'error';
+  type: 'chunk' | 'done' | 'error' | 'status';
   requestId: string;
   contentDelta?: string;
   thinkingDelta?: string;
   error?: string;
+  statusMessage?: string;
+  retryInfo?: {
+    attempt: number;
+    maxRetries: number;
+    delayMs: number;
+  };
   durationMs?: number;
 }
 

@@ -3,7 +3,9 @@ import {
   buildOllamaHeaders,
   isOpenAiCompatible,
   listOllamaModels,
+  parseRateLimitDetails,
   resolveOllamaBaseUrl,
+  sleepWithSignal,
   streamOllamaChat,
 } from '../ollama';
 import type { OllamaSettings } from '../types';
@@ -219,5 +221,107 @@ describe('ollama and openai-compatible client', () => {
         fetchImpl: mockFetch as unknown as typeof fetch,
       }),
     ).rejects.toThrow(/404.*model not found/i);
+  });
+
+  describe('rate limit 429 parsing and retry resilience', () => {
+    it('parses real Groq 429 OTPM error format accurately', () => {
+      const groqError = `Rate limit reached for model \`qwen/qwen3.8-27b\` in organization \`org_01m5ydg4vzey0vjh54gjy1eh1a\` service tier \`on_demand\` on output tokens per minute (OTPM). Limit: 1000 Used: 920 Requested: 214 Please try again in 8.04s. Error code: rate_limit_exceeded`;
+      const res = parseRateLimitDetails(429, undefined, groqError);
+
+      expect(res.isRateLimit).toBe(true);
+      expect(res.retryAfterMs).toBe(8540); // 8040 + 500ms safety cushion
+      expect(res.limit).toBe('1000');
+      expect(res.used).toBe('920');
+      expect(res.requested).toBe('214');
+    });
+
+    it('parses retry-after header and rate limit reset headers', () => {
+      const headers = new Headers({ 'retry-after': '6' });
+      const res = parseRateLimitDetails(429, headers, 'Rate limit');
+      expect(res.isRateLimit).toBe(true);
+      expect(res.retryAfterMs).toBe(6500); // 6000 + 500ms
+
+      const headersMs = new Headers({ 'x-ratelimit-reset-tokens': '250ms' });
+      const resMs = parseRateLimitDetails(429, headersMs);
+      expect(resMs.isRateLimit).toBe(true);
+      expect(resMs.retryAfterMs).toBe(750); // 250 + 500ms
+    });
+
+    it('sleepWithSignal respects delays and aborts immediately', async () => {
+      const ctrl = new AbortController();
+      const p = sleepWithSignal(5000, ctrl.signal);
+      ctrl.abort();
+      await expect(p).rejects.toThrow(/aborted/i);
+    });
+
+    it('automatically retries on 429 and succeeds on subsequent attempt', async () => {
+      let callCount = 0;
+      const retryEvents: any[] = [];
+
+      const mockFetch = vi.fn(async () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Response(
+            'Rate limit reached. Please try again in 0.01s. Error code: rate_limit_exceeded',
+            { status: 429 },
+          );
+        }
+        return new Response(
+          makeNdjsonStream([
+            'data: {"choices":[{"delta":{"content":"Recovered from rate limit!"}}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+          { status: 200 },
+        );
+      });
+
+      const result = await streamOllamaChat({
+        settings: {
+          ...baseSettings,
+          mode: 'cloud',
+          cloudBaseUrl: 'https://api.groq.com/openai/v1',
+          cloudApiKey: 'gsk_test123',
+        },
+        model: 'qwen/qwen3.8-27b',
+        messages: [{ role: 'user', content: 'test question' }],
+        maxRetries: 2,
+        onDelta: () => {},
+        onRetry: (info) => {
+          retryEvents.push(info);
+        },
+        fetchImpl: mockFetch as unknown as typeof fetch,
+      });
+
+      expect(callCount).toBe(2);
+      expect(retryEvents.length).toBe(1);
+      expect(retryEvents[0].attempt).toBe(1);
+      expect(retryEvents[0].message).toContain('Retrying automatically');
+      expect(result.content).toBe('Recovered from rate limit!');
+    });
+
+    it('gracefully throws readable error when 429 retries are exhausted', async () => {
+      const mockFetch = vi.fn(
+        async () =>
+          new Response('Rate limit reached. Please try again in 0.01s. Error code: rate_limit_exceeded', {
+            status: 429,
+          }),
+      );
+
+      await expect(
+        streamOllamaChat({
+          settings: {
+            ...baseSettings,
+            mode: 'cloud',
+            cloudBaseUrl: 'https://api.groq.com/openai/v1',
+            cloudApiKey: 'gsk_test123',
+          },
+          model: 'qwen/qwen3.8-27b',
+          messages: [{ role: 'user', content: 'test' }],
+          maxRetries: 1,
+          onDelta: () => {},
+          fetchImpl: mockFetch as unknown as typeof fetch,
+        }),
+      ).rejects.toThrow(/Rate limit reached \(429\)/i);
+    });
   });
 });

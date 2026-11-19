@@ -10,6 +10,7 @@ import type {
 interface StreamBuffer {
   content: string;
   thinking: string;
+  statusMessage?: string;
 }
 
 interface AppUIState {
@@ -124,6 +125,18 @@ export const useAppStore = create<AppUIState>((set) => ({
           },
         };
       }
+      if (event.type === 'status') {
+        const cur = prev.streamBuffers[event.requestId] ?? { content: '', thinking: '' };
+        return {
+          streamBuffers: {
+            ...prev.streamBuffers,
+            [event.requestId]: {
+              ...cur,
+              statusMessage: event.statusMessage,
+            },
+          },
+        };
+      }
       if (event.type === 'done' || event.type === 'error') {
         const nextBuffers = { ...prev.streamBuffers };
         delete nextBuffers[event.requestId];
@@ -151,5 +164,6 @@ export function getResolvedTurn(
     ...turn,
     answer: live.content || turn.answer,
     thinking: live.thinking || turn.thinking,
+    errorMessage: live.statusMessage || turn.errorMessage,
   };
 }

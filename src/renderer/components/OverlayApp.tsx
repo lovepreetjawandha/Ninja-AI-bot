@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
@@ -13,6 +16,7 @@ import {
   MicOff,
   Minimize2,
   Paperclip,
+  RotateCcw,
   Sparkles,
   Square,
   Trash2,
@@ -23,6 +27,140 @@ import {
 import { formatAcceleratorForDisplay } from '../../shared/shortcuts';
 import { getActiveSession, getResolvedTurn, useAppStore } from '../store/useAppStore';
 import { MarkdownView } from './MarkdownView';
+
+interface ModelOption {
+  id: string;
+  label: string;
+  badge?: string;
+  speed?: string;
+  group: 'fast' | 'general' | 'custom';
+}
+
+const MODEL_OPTIONS: ModelOption[] = [
+  { id: 'qwen/qwen3.8-27b', label: 'qwen3.8-27b', badge: '⚡ Ultra-Fast', speed: '95ms TTFT', group: 'fast' },
+  { id: 'openai/gpt-oss-20b', label: 'gpt-oss-20b', badge: '🚀 Throughput', speed: '651ms TTFT', group: 'fast' },
+  { id: 'openai/gpt-oss-120b', label: 'gpt-oss-120b', badge: '🧠 Deep Reasoning', speed: '892ms TTFT', group: 'fast' },
+  { id: 'llama-3.3-70b-versatile', label: 'llama-3.3-70b', badge: 'Groq Cloud', speed: '280 tok/s', group: 'general' },
+  { id: 'llama-3.1-8b-instant', label: 'llama-3.1-8b', badge: 'Instant 8B', speed: '600 tok/s', group: 'general' },
+  { id: 'qwen2.5:7b', label: 'qwen2.5:7b', badge: 'Local Ollama', speed: 'Local', group: 'general' },
+  { id: 'llama3.2', label: 'llama3.2', badge: 'Local Ollama', speed: 'Local', group: 'general' },
+];
+
+const ModelDropdown: React.FC<{
+  currentModel: string;
+  onSelect: (model: string) => void;
+}> = ({ currentModel, onSelect }) => {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  const activeOption = MODEL_OPTIONS.find((m) => m.id === currentModel);
+  const displayLabel = activeOption ? `${activeOption.badge?.startsWith('⚡') ? '⚡ ' : ''}${activeOption.label}` : currentModel;
+
+  return (
+    <div ref={containerRef} className="app-no-drag relative flex items-center min-w-0 flex-1 max-w-[125px] xs:max-w-[145px] sm:max-w-[170px] md:max-w-[200px]">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="h-6 w-full flex items-center justify-between gap-1 rounded border border-white/10 bg-[#17181c] px-2 font-mono text-[10.5px] sm:text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default transition-colors"
+      >
+        <span className="truncate">{displayLabel}</span>
+        <ChevronDown className={`h-3 w-3 text-zinc-400 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-full mt-1.5 w-64 max-h-72 overflow-y-auto rounded-xl border border-white/12 bg-[#17181c]/98 backdrop-blur-xl p-1.5 shadow-2xl z-50">
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400/90">
+            ⚡ Ultra-Fast Live Models
+          </div>
+          {MODEL_OPTIONS.filter((m) => m.group === 'fast').map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                onSelect(m.id);
+                setOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors cursor-default ${
+                currentModel === m.id
+                  ? 'bg-emerald-500/15 text-emerald-200 font-medium'
+                  : 'text-zinc-300 hover:bg-white/8 hover:text-zinc-100'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                  <span className="truncate">{m.label}</span>
+                  <span className="rounded bg-white/8 px-1 py-0.2 text-[9px] text-zinc-400">{m.speed}</span>
+                </div>
+              </div>
+              {currentModel === m.id && <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
+            </button>
+          ))}
+
+          <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Cloud & Local Models
+          </div>
+          {MODEL_OPTIONS.filter((m) => m.group === 'general').map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                onSelect(m.id);
+                setOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors cursor-default ${
+                currentModel === m.id
+                  ? 'bg-emerald-500/15 text-emerald-200 font-medium'
+                  : 'text-zinc-300 hover:bg-white/8 hover:text-zinc-100'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                  <span className="truncate">{m.label}</span>
+                  <span className="rounded bg-white/8 px-1 py-0.2 text-[9px] text-zinc-400">{m.badge}</span>
+                </div>
+              </div>
+              {currentModel === m.id && <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
+            </button>
+          ))}
+
+          {!MODEL_OPTIONS.some((m) => m.id === currentModel) && (
+            <>
+              <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Custom Configured
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs bg-emerald-500/15 text-emerald-200 font-medium cursor-default"
+              >
+                <span className="truncate font-mono text-[11px]">{currentModel}</span>
+                <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const OverlayApp: React.FC = () => {
   const {
@@ -98,25 +236,31 @@ export const OverlayApp: React.FC = () => {
   const autoAnswer = sessionBehavior?.autoAnswer ?? false;
 
   const triggerAsk = useCallback(
-    async (customQuestion?: string, customScreenshot?: string | null) => {
+    async (customQuestion?: string, customScreenshot?: string | null, customImages?: string[]) => {
       const currentState = useAppStore.getState();
+      if (currentState.activeRequestId) return; // Prevent duplicate simultaneous requests
       const activeSess = getActiveSession(currentState.store);
       if (!activeSess) return;
 
       const q = (customQuestion ?? prompt).trim();
       const allImgs =
-        customScreenshot !== undefined
-          ? customScreenshot
-            ? [customScreenshot]
-            : []
-          : currentState.attachedImages.length > 0
-            ? currentState.attachedImages
-            : currentState.pendingScreenshot
-              ? [currentState.pendingScreenshot]
-              : [];
+        customImages !== undefined
+          ? customImages
+          : customScreenshot !== undefined
+            ? customScreenshot
+              ? [customScreenshot]
+              : []
+            : currentState.attachedImages.length > 0
+              ? currentState.attachedImages
+              : currentState.pendingScreenshot
+                ? [currentState.pendingScreenshot]
+                : [];
 
-      setPrompt('');
-      clearAttachedImages();
+      const savedPrompt = prompt;
+      if (customQuestion === undefined) {
+        setPrompt('');
+        clearAttachedImages();
+      }
       setSelectedTurnIndex(null);
 
       try {
@@ -129,6 +273,9 @@ export const OverlayApp: React.FC = () => {
         });
         setActiveRequestId(result.requestId);
       } catch (err) {
+        if (customQuestion === undefined) {
+          setPrompt(savedPrompt); // Preserve pending prompt on failure
+        }
         setSttError(err instanceof Error ? err.message : String(err));
       }
     },
@@ -301,7 +448,7 @@ export const OverlayApp: React.FC = () => {
         onMouseDown={handleHeaderMouseDown}
         onMouseEnter={handleHeaderMouseEnter}
         onMouseLeave={handleHeaderMouseLeave}
-        className="flex h-full w-full cursor-grab active:cursor-grabbing select-none items-center justify-between rounded-xl border border-white/12 bg-[#111214]/95 px-3 text-zinc-100"
+        className="flex h-full w-full cursor-default select-none items-center justify-between rounded-xl border border-white/12 bg-[#111214]/95 px-3 text-zinc-100"
       >
         <div className="flex items-center gap-2.5">
           <span
@@ -380,30 +527,10 @@ export const OverlayApp: React.FC = () => {
           />
           <span className="text-xs sm:text-[13px] font-medium text-zinc-100 shrink-0">Ninja AI</span>
           {ollama && (
-            <div className="app-no-drag relative flex items-center min-w-0 flex-1 max-w-[125px] xs:max-w-[145px] sm:max-w-[170px] md:max-w-[200px]">
-              <select
-                value={ollama.chatModel}
-                onChange={(e) => handleModelChange(e.target.value)}
-                className="h-6 w-full rounded border border-white/10 bg-[#17181c] px-1.5 py-0 font-mono text-[10.5px] sm:text-[11px] text-zinc-200 outline-none hover:border-white/25 focus:border-emerald-500/50 cursor-default truncate transition-colors"
-              >
-                <optgroup label="⚡ Ultra-Fast Live Models">
-                  <option value="qwen/qwen3.8-27b">⚡ qwen3.8-27b (95ms · Fast)</option>
-                  <option value="openai/gpt-oss-20b">🚀 gpt-oss-20b (651ms)</option>
-                  <option value="openai/gpt-oss-120b">🧠 gpt-oss-120b (892ms)</option>
-                </optgroup>
-                <optgroup label="Cloud & Local Models">
-                  <option value="llama-3.3-70b-versatile">llama-3.3-70b</option>
-                  <option value="llama-3.1-8b-instant">llama-3.1-8b</option>
-                  <option value="qwen2.5:7b">qwen2.5:7b (Local)</option>
-                  <option value="llama3.2">llama3.2 (Local)</option>
-                </optgroup>
-                {!['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen2.5:7b', 'llama3.2'].includes(ollama.chatModel) && (
-                  <optgroup label="Custom Configured">
-                    <option value={ollama.chatModel}>{ollama.chatModel}</option>
-                  </optgroup>
-                )}
-              </select>
-            </div>
+            <ModelDropdown
+              currentModel={ollama.chatModel}
+              onSelect={handleModelChange}
+            />
           )}
         </div>
 
@@ -697,9 +824,34 @@ export const OverlayApp: React.FC = () => {
                 </div>
               )}
 
+              {currentTurn.status === 'streaming' && currentTurn.errorMessage ? (
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+                  <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  <span className="leading-relaxed select-text">{currentTurn.errorMessage}</span>
+                </div>
+              ) : null}
+
               {currentTurn.status === 'error' ? (
-                <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-xs text-red-200 select-text">
-                  {currentTurn.errorMessage || 'Model request failed.'}
+                <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-xs text-red-200">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1.5 flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 font-medium text-red-300">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Request Failed</span>
+                      </div>
+                      <div className="text-[11.5px] leading-relaxed text-red-200/90 whitespace-pre-wrap select-text">
+                        {currentTurn.errorMessage || 'Model request failed.'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void triggerAsk(currentTurn.question, currentTurn.screenshotDataUrl, currentTurn.images)}
+                      className="shrink-0 flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-500/35 transition-colors cursor-default"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
                 </div>
               ) : currentTurn.answer || currentTurn.thinking ? (
                 <MarkdownView content={currentTurn.answer} thinking={currentTurn.thinking} />
@@ -825,7 +977,9 @@ export const OverlayApp: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                void triggerAsk();
+                if (!activeRequestId) {
+                  void triggerAsk();
+                }
               }
             }}
             placeholder={

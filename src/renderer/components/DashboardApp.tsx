@@ -30,6 +30,7 @@ import type {
   ContextDocument,
   OllamaMode,
   OllamaModelInfo,
+  QATurn,
   ShortcutAction,
   StoragePathsInfo,
   SttEnvironmentStatus,
@@ -329,6 +330,21 @@ export const DashboardApp: React.FC = () => {
   const { ollama, stt, session: sessionBehavior, window: winSettings, shortcuts } = store.settings;
   const activeSession = getActiveSession(store);
   const platform = window.ninjaApi.platform;
+
+  const handleRetryTurn = async (turn: QATurn) => {
+    if (!activeSession) return;
+    try {
+      await window.ninjaApi.ollama.ask({
+        sessionId: activeSession.id,
+        question: turn.question,
+        screenshotDataUrl: turn.screenshotDataUrl,
+        images: turn.images,
+        useVisionModel: Boolean((turn.images && turn.images.length > 0) || turn.screenshotDataUrl),
+      });
+    } catch (err) {
+      console.error('Retry failed:', err);
+    }
+  };
 
   const updateOllama = (patch: Partial<typeof ollama>) => {
     void window.ninjaApi.store.updateSettings({
@@ -880,7 +896,7 @@ export const DashboardApp: React.FC = () => {
                     );
                   }
                 }}
-                className={`relative rounded-xl border border-dashed px-4 py-6 text-center transition-all cursor-pointer select-none ${
+                className={`relative rounded-xl border border-dashed px-4 py-6 text-center transition-all cursor-default select-none ${
                   draggingFiles
                     ? 'border-emerald-400 bg-emerald-500/[0.12] text-emerald-200 ring-2 ring-emerald-500/30'
                     : 'border-white/12 bg-[#141518] text-zinc-400 hover:border-white/25 hover:bg-[#18191d]'
@@ -1311,7 +1327,7 @@ export const DashboardApp: React.FC = () => {
                       <div
                         key={sess.id}
                         onClick={() => void window.ninjaApi.store.selectSession(sess.id)}
-                        className={`cursor-pointer rounded-xl border p-3 transition-colors ${
+                        className={`cursor-default rounded-xl border p-3 transition-colors ${
                           isActive
                             ? 'border-white/15 bg-[#1b1d22]'
                             : 'border-white/8 bg-[#17181c] hover:border-white/12'
@@ -1427,7 +1443,28 @@ export const DashboardApp: React.FC = () => {
                                   ))}
                                 </div>
                               )}
-                              <MarkdownView content={turn.answer || turn.errorMessage || ''} thinking={turn.thinking} />
+                              {turn.status === 'error' ? (
+                                <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-xs text-red-200">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="space-y-1 flex-1 min-w-0">
+                                      <div className="font-medium text-red-300">Request Failed</div>
+                                      <div className="text-[11.5px] leading-relaxed text-red-200/90 whitespace-pre-wrap select-text">
+                                        {turn.errorMessage || 'Model request failed.'}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRetryTurn(turn)}
+                                      className="shrink-0 flex items-center gap-1.5 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-500/35 transition-colors cursor-default"
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      <span>Retry</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <MarkdownView content={turn.answer || turn.errorMessage || ''} thinking={turn.thinking} />
+                              )}
                             </div>
                           ))}
                         </div>

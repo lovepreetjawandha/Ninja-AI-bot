@@ -337,6 +337,22 @@ function executeOllamaAsk(payload: {
   const session = state.sessions.find((s) => s.id === payload.sessionId) ?? state.sessions[0];
   const ollamaSettings = state.settings.ollama;
 
+  // Prevent multiple unnecessary or duplicate simultaneous API requests
+  if (payload.autoTriggered && activeStreams.size > 0) {
+    logger.info('Ollama', 'Skipping auto-triggered request: an active stream is already processing');
+    const existingTurn = session?.turns[session.turns.length - 1];
+    return { requestId: existingTurn?.id ?? 'in-flight', turn: existingTurn ?? ({} as QATurn) };
+  }
+
+  // If a manual prompt arrives while a stream is in flight, cleanly abort prior stream to prevent token limit exhaustion
+  if (activeStreams.size > 0) {
+    logger.info('Ollama', `Aborting ${activeStreams.size} prior in-flight stream(s) in favor of new prompt`);
+    for (const [priorId, priorCtrl] of activeStreams.entries()) {
+      priorCtrl.abort();
+      activeStreams.delete(priorId);
+    }
+  }
+
   const allImages: string[] = [];
   if (Array.isArray(payload.images)) {
     for (const img of payload.images) {
@@ -400,6 +416,36 @@ function executeOllamaAsk(payload: {
     model,
     messages,
     signal: controller.signal,
+    maxRetries: 3,
+    onRetry: ({ attempt, maxRetries, delayMs, message }) => {
+      logger.warn('Ollama', `[Rate Limit 429] Stream ${requestId}: ${message}`);
+      storeManager.update((cur) => ({
+        ...cur,
+        sessions: cur.sessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                updatedAt: Date.now(),
+                turns: s.turns.map((t) =>
+                  t.id === requestId
+                    ? {
+                        ...t,
+                        status: 'streaming',
+                        errorMessage: message,
+                      }
+                    : t,
+                ),
+              }
+            : s,
+        ),
+      }));
+      broadcast('ollama:stream', {
+        type: 'status',
+        requestId,
+        statusMessage: message,
+        retryInfo: { attempt, maxRetries, delayMs },
+      });
+    },
     onMalformedLine: (line) => {
       logger.warn('OllamaStream', `Malformed NDJSON line ignored: ${line.slice(0, 160)}`);
     },

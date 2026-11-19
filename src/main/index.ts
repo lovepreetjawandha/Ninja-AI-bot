@@ -800,16 +800,23 @@ function registerIpcHandlers(): void {
       _evt,
       payload: { name: string; buffer: Uint8Array; kind: ContextDocKind },
     ) => {
+      if (!payload || !payload.buffer || !payload.name) {
+        throw new Error('Invalid document buffer payload');
+      }
+      if (payload.buffer.byteLength > 20 * 1024 * 1024) {
+        throw new Error('File exceeds maximum allowed size (20MB)');
+      }
+      const safeName = path.basename(payload.name).replace(/[^a-zA-Z0-9._\- ]/g, '_');
       try {
         const { text, title } = await parseDocumentBuffer(
           Buffer.from(payload.buffer),
-          payload.name,
+          safeName,
         );
         return storeManager.update((state) =>
           upsertDocument(state, { title, kind: payload.kind, content: text, enabled: true }),
         );
       } catch (err) {
-        logger.error('DocParser', `Failed to parse dropped file ${payload.name}: ${String(err)}`);
+        logger.error('DocParser', `Failed to parse dropped file ${safeName}: ${String(err)}`);
         throw err;
       }
     },
@@ -1128,6 +1135,28 @@ if (!gotLock) {
     logger.info('App', `Ninja AI starting (dataDir=${storagePaths.dataDir})`);
     storeManager = new LocalStoreManager(storagePaths.storeFile, logger);
     storeManager.subscribe((next: PersistedStore) => broadcast('store:changed', next));
+
+    // Harden web contents against unauthorized window opens and navigation
+    app.on('web-contents-created', (_event, contents) => {
+      contents.setWindowOpenHandler(({ url }) => {
+        if (url.startsWith('https:') || url.startsWith('http:')) {
+          void shell.openExternal(url);
+        }
+        return { action: 'deny' };
+      });
+      contents.on('will-navigate', (event, navigationUrl) => {
+        if (DEV_SERVER_URL && navigationUrl.startsWith(DEV_SERVER_URL)) {
+          return;
+        }
+        if (navigationUrl.startsWith('file:')) {
+          return;
+        }
+        event.preventDefault();
+        if (navigationUrl.startsWith('https:') || navigationUrl.startsWith('http:')) {
+          void shell.openExternal(navigationUrl);
+        }
+      });
+    });
 
     registerIpcHandlers();
     wireSidecarEvents();

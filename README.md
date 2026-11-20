@@ -84,9 +84,11 @@ flowchart TD
 * **VAD Filtering**: Energy-based Voice Activity Detection eliminates background noise and transient keyboard clicks.
 
 ### 🛡️ Stealth & Screen Sharing Protection
-* **Screen-Share Invisibility**: Electron content protection (`SetWindowDisplayAffinity`) prevents Zoom, Microsoft Teams, Google Meet, Discord, or OBS from capturing the HUD or dashboard during screen shares.
-* **Mouse Passthrough**: Click through the overlay window while reading answers.
-* **Floating Minimal Pill**: Minimize the overlay to a non-intrusive floating pill.
+* **Screen-Share Invisibility**: Electron content protection (`SetWindowDisplayAffinity`) is enforced on the floating HUD overlay, keeping it invisible to Zoom, Microsoft Teams, Google Meet, and WebRTC capturers without black-box artifacts.
+* **In-Overlay Stealth Cropper**: Replaced desktop-covering snip windows with an in-overlay crop modal. Captures the screen in 80ms without covering the desktop, ensuring Google Meet screen shares never freeze and no selection boxes are ever visible to other participants.
+* **Windows Taskbar Stealth**: Uses a Win32 owned-window hierarchy (`parent: getHiddenOwner()`) ensuring Ninja AI windows never display an application icon in the Windows taskbar running apps bar.
+* **System Tray Daemon**: Stays resident in the Windows system tray notification area with hover tooltip (`"Ninja AI"`), single-click to bring HUD to front, double-click to open workspace dashboard, and a right-click management menu.
+* **Mouse Passthrough & Hands-Free Auto-Answer**: Supports click-through mode and hands-free auto-answer upon speaker silence pauses, allowing the user to park their mouse and eliminate pointer motion.
 
 ### 📄 Universal Context Ingestion
 * **Document Formats**: Imports resumes, job descriptions, coding standards, and notes from `PDF` (pypdf), `DOCX` (mammoth), `DOC` (binary/UTF-16 fallback), `RTF` (stripRtf), and `TXT/MD`.
@@ -112,32 +114,41 @@ flowchart TD
 
 ## 4. Security, Hardening & Audit Verification
 
-Ninja AI has been audited and hardened according to enterprise defensive standards:
+Ninja AI has been audited and hardened according to enterprise defensive standards ([docs/SECURITY_AND_VULNERABILITY_AUDIT.md](docs/SECURITY_AND_VULNERABILITY_AUDIT.md)):
 
-* **Chromium OS Sandbox**: `sandbox: true` enforced on all windows (`overlay`, `dashboard`, `snip`).
+* **Chromium OS Sandbox**: `sandbox: true` enforced on all windows (`overlay`, `dashboard`).
 * **Context Isolation & Node Separation**: `contextIsolation: true`, `nodeIntegration: false`. No raw Node globals or `ipcRenderer` exposed to renderers.
+* **Screen Sharing Privacy & DWM Protection**: DWM content protection is applied exclusively to the floating overlay HUD. The workspace dashboard is kept `setContentProtection(false)` to prevent Windows DWM from painting solid black rectangles during screen sharing.
+* **In-Overlay Stealth Cropper**: Screen region cropping is performed inside the protected overlay HUD rather than via a desktop-covering window, preventing screen sharing freezes and visible crop rectangles.
+* **Taskbar Stealth**: Win32 owned-window hierarchy (`parent: getHiddenOwner()`) prevents Ninja AI from ever appearing in the Windows running applications taskbar, while a resident System Tray icon provides hover discovery and window management.
+* **API Rate-Limit (429) Resilience**: Automatic exponential jittered backoff respecting `retry-after` headers while preserving turn history.
 * **Navigation & Link Protection**: Local `file:///` path traversal strictly blocked; renderer locked to bundled `index.html`. External URLs are validated with `new URL()` to allow only `http:` / `https:`.
 * **Webview Lockdown**: `<webview>` tags denied via `contents.on('will-attach-webview', (e) => e.preventDefault())`.
 * **Content Security Policy (CSP)**: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; connect-src 'self' ...`.
 * **Zero Secret Leakage**: Diagnostic export bundles automatically redact Groq (`gsk_`), OpenRouter (`sk-or-`), Anthropic (`sk-ant-`), OpenAI (`sk-`), HuggingFace, GitHub tokens, and basic auth URLs.
-* **Defensive Penetration Passed**:
-  - ReDoS regex fuzzing completed in $\le 1\text{ms}$.
-  - Path traversal injection (`../../../calc.exe`, `normal.pdf\0.exe`) neutralized to clean basenames.
-  - Prototype pollution attacks (`__proto__`) prevented from contaminating global `Object.prototype`.
 
 ---
 
 ## 5. Keyboard Shortcuts
 
+All global shortcuts can be viewed and interactively rebound in **Dashboard → Shortcuts, HUD & D:**.
+
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| `Ctrl + Enter` | **Answer / Generate** | Triggers model response for the prompt or current live transcript. |
-| `Ctrl + Shift + S` | **Screen Snip** | Freeze screen and crop any region for vision analysis (supports repeated snips). |
-| `Ctrl + Shift + A` | **Toggle Audio STT** | Start or stop dual-channel meeting audio transcription. |
+| `Ctrl + Enter` | **Answer / Generate** | Submits current prompt or generates an answer for the latest speech. |
+| `Ctrl + Shift + S` | **Screen Snip** | Opens the in-overlay stealth cropper to capture and attach a screen region. |
+| `Ctrl + Shift + A` | **Toggle Audio (Mic)** | Starts or stops live microphone dual-channel Whisper transcription. |
+| `Ctrl + Shift + M` | **Toggle Audio (System)** | Starts or stops system loopback (other meeting speaker) transcription. |
 | `Ctrl + Shift + C` | **Chat / Copilot Mode** | Switch between single-card Copilot HUD and continuous multi-turn chat. |
-| `Ctrl + Shift + D` | **Workspace Dashboard**| Open sessions, context documents, document imports, and shortcut settings. |
-| `Ctrl + Shift + H` | **Show / Hide Overlay** | Instantly hide or reveal the HUD overlay. |
-| `Ctrl + Shift + M` | **Minimize / Expand** | Toggle between floating minimal pill and full overlay. |
+| `Ctrl + Shift + D` | **Workspace Dashboard**| Opens or hides the full Workspace Dashboard window. |
+| `Ctrl + \` | **Show / Hide Overlay** | Instantly hides or reveals the floating HUD overlay. |
+| `Ctrl + H` | **Minimize to Pill** | Collapses HUD into an unobtrusive $52\text{px}$ floating status pill. |
+| `Ctrl + Shift + I` | **Focus Prompt Input** | Places typing focus directly into the prompt box without touching the mouse. |
+| `Ctrl + Left` / `Right`| **Previous / Next Answer** | Navigates back and forth through conversation Q&A history. |
+| `Ctrl + Shift + Arrows` | **Nudge Position** | Moves the floating overlay around your screen in $40\text{px}$ increments. |
+| `Enter` *(in cropper)* | **Confirm Crop** | Confirms the cropped selection and attaches it to the prompt. |
+| `Esc` *(in cropper)* | **Cancel Crop** | Closes the screen crop modal without attaching an image. |
+| `Shift + Enter` | **Prompt Line Break** | Inserts a new line in the prompt composer without submitting. |
 | `Ctrl + V` | **Paste Screenshot** | Paste an image from your clipboard directly into the prompt composer. |
 
 ---
@@ -176,7 +187,7 @@ npm.cmd start
 Ninja AI includes a comprehensive 5-layer test suite covering unit tests, edge cases, audio DSP, stress testing, and sandboxed Electron window mounting:
 
 ```powershell
-# Run all 52 Vitest unit, prompt builder, and edge-case tests
+# Run all 72 Vitest unit, prompt builder, rate-limit, and edge-case tests (10 test files)
 npm.cmd test
 
 # Run the 23-point defensive penetration, ReDoS, and state mutation stress suite
@@ -190,6 +201,10 @@ npm.cmd run test:smoke
 
 # Run strict TypeScript compilation check (0 errors required)
 npm.cmd run typecheck
+
+# Compile production Vite renderer bundle and Electron main/preload binaries
+npm.cmd run build
+```
 
 # Compile production Vite renderer bundle and Electron main/preload binaries
 npm.cmd run build

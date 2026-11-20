@@ -57,16 +57,18 @@ If you do not want to purchase Ollama Cloud credits, use **Local Ollama**:
 
 When participating in a high-stakes interview while sharing your full screen, camera, and audio, Ninja AI provides four layers of protection:
 
-### Layer 1: Full-Screen Sharing Stealth (`WDA_EXCLUDEFROMCAPTURE`)
+### Layer 1: Full-Screen Sharing Stealth & DWM Defense
 - **How It Works**:
-  Ninja AI invokes Electron's `BrowserWindow.setContentProtection(true)`. Under Windows 10 and 11 Desktop Window Manager (DWM), this sets the OS window flag:
+  Ninja AI invokes Electron's `overlayWin.setContentProtection(true)`. Under Windows 10 and 11 Desktop Window Manager (DWM), this sets the OS window display affinity:
   $$\text{WDA\_EXCLUDEFROMCAPTURE} = 0x00000011$$
 - **What Happens on Screen Share**:
   When you share your "Entire Desktop" or "Full Screen" on Zoom, Google Meet, Microsoft Teams, or in-browser proctoring tools:
   - **You see**: The Ninja AI floating HUD, question transcripts, and AI answers directly overlaid on top of your editor/browser.
   - **The Interviewer sees**: Clean wallpaper, code editor, or slides. The Ninja AI HUD is completely excluded from the video stream by Windows at the compositor level.
-- **Independent Controls**:
-  Both the floating HUD and the Workspace Dashboard have separate screen-protection toggles in **Dashboard → Shortcuts, HUD & D:**.
+- **Preventing Screen-Share Black Box Artifacts**:
+  Standard opaque windows (`dashboardWin`) render as a solid pitch-black rectangle if content protection is applied under DWM. Ninja AI permanently disables content protection on `dashboardWin` and auto-hides it during snips, ensuring zero black boxes or unintended window exposure.
+- **Taskbar & Tray Stealth**:
+  An invisible Win32 owner window (`parent: getHiddenOwner()`) prevents Ninja AI from ever showing up in the Windows running applications taskbar. The application remains quietly accessible via the system tray daemon.
 
 ### Layer 2: Natural Camera Eye Contact & Ergonomics
 - **The Problem**: Looking down at a second monitor or separate phone makes it obvious you are reading notes.
@@ -88,11 +90,20 @@ When participating in a high-stakes interview while sharing your full screen, ca
   - **Interviewer vs Candidate Tagging**:
     The HUD displays incoming speech tagged clearly as `[Interviewer]` (loopback) or `[You]` (mic), complete with live decibel audio meters.
 
-### Layer 4: Screen Snip & Vision Analysis
+### Layer 4: In-Overlay Stealth Screen Snip & Vision Analysis
 - When an interviewer posts a complex algorithmic problem, system architecture diagram, or LeetCode question:
-  1. Press `Ctrl+Shift+S` to activate the Snip crosshair overlay.
-  2. Drag a rectangle over the problem statement or diagram.
-  3. Ninja AI captures the cropped bitmap, attaches it to the vision model (`gemma4:31b` on cloud or `qwen2.5vl` locally), and streams a step-by-step breakdown directly into your HUD.
+  1. Press `Ctrl+Shift+S` to activate the stealth screen snip.
+  2. Desktop capture is completed in $80\text{ms}$ without creating any desktop-covering window, ensuring the interviewer's screen share stream never freezes.
+  3. Crop the problem statement or diagram inside the protected overlay modal ([`ImageCropperModal.tsx`](../src/renderer/components/ImageCropperModal.tsx)). Press <kbd>Enter</kbd> to confirm or <kbd>Esc</kbd> to cancel.
+  4. The cropped thumbnail attaches to your prompt and automatically routes to your vision model, streaming a step-by-step breakdown directly into your HUD.
+
+### Layer 5: Hands-Free Auto-Answer & Parked Mouse Protocol
+- **The Problem**: Moving the mouse cursor over "invisible" empty space to click on the HUD can look suspicious during screen sharing.
+- **Ninja AI's Solution**:
+  - Enable **Auto-Answer Mode** (`session.autoAnswer: true`).
+  - Park your mouse cursor naturally over your editor code or presentation.
+  - When the interviewer finishes asking their question, Ninja AI detects the pause via energy-based VAD and automatically answers.
+  - Use global shortcuts (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>, <kbd>Ctrl</kbd>+<kbd>←</kbd>/<kbd>→</kbd>) for any manual operations without touching the mouse.
 
 ---
 

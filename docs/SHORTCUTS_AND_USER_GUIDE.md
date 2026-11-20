@@ -2,16 +2,19 @@
 
 ## 1. Global Keyboard Shortcuts
 
-All shortcuts work system-wide from any application. Click any keycap in **Dashboard → Shortcuts, HUD & D:** to rebind it, or click **Reset shortcuts** to restore defaults.
+All global shortcuts work system-wide from any application. Click any keycap in **Dashboard → Shortcuts, HUD & D:** to rebind it, or click **Reset shortcuts** to restore defaults.
 
 | Action | Default Shortcut (Windows) | Behavior |
 | :--- | :--- | :--- |
 | **Generate answer** | `Ctrl+Enter` | Answers your typed prompt, attached screenshot, or latest live transcript |
-| **Capture screen region** | `Ctrl+Shift+S` | Freezes screen to drag-select a region (`Enter` = full screen, `Esc` = cancel) |
+| **Capture screen region** | `Ctrl+Shift+S` | Opens the stealth in-overlay cropper to drag-select any screen region |
+| **Confirm & attach crop** | `Enter` *(in cropper)* | Confirms the cropped selection and attaches it to the prompt composer |
+| **Cancel crop** | `Esc` *(in cropper)* | Closes the screen crop modal without attaching an image |
+| **Prompt line break** | `Shift+Enter` | Inserts a new line in the prompt composer without submitting |
 | **Toggle live audio** | `Ctrl+Shift+A` | Starts or stops local dual-channel Whisper transcription |
 | **Toggle system loopback** | `Ctrl+Shift+M` | Mutes/unmutes incoming speaker capture while keeping mic active |
 | **Toggle Copilot / Chat mode** | `Ctrl+Shift+C` | Switches between paginated single-card Q&A and scrolling multi-turn chat |
-| **Show / hide overlay** | `Ctrl+\` | Instantly hides or restores the floating HUD |
+| **Show / hide overlay** | `Ctrl+\` | Instantly hides or restores the floating HUD overlay |
 | **Minimize to pill** | `Ctrl+H` | Collapses HUD to a compact `360×52px` top bar pill |
 | **Open workspace dashboard** | `Ctrl+Shift+D` | Opens or hides the full Workspace Dashboard |
 | **Previous / Next answer** | `Ctrl+Left` / `Ctrl+Right` | Navigates through Q&A history in Copilot Card mode |

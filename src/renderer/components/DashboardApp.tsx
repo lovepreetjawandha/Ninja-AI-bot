@@ -1646,6 +1646,18 @@ export const DashboardApp: React.FC = () => {
                   <span className="text-zinc-300">Nudge overlay position</span>
                   <kbd className="kbd-cap">Ctrl+Shift+Arrows</kbd>
                 </div>
+                <div className="flex items-center justify-between px-4 py-2.5 text-xs">
+                  <span className="text-zinc-300">In-cropper: Confirm & attach crop</span>
+                  <kbd className="kbd-cap">Enter</kbd>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2.5 text-xs">
+                  <span className="text-zinc-300">In-cropper: Cancel & close</span>
+                  <kbd className="kbd-cap">Esc</kbd>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2.5 text-xs">
+                  <span className="text-zinc-300">Prompt composer: Multi-line break</span>
+                  <kbd className="kbd-cap">Shift+Enter</kbd>
+                </div>
               </section>
 
               {/* D: Drive Storage & Diagnostics Card */}

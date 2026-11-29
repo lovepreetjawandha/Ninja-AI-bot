@@ -5,6 +5,7 @@ import {
   listOllamaModels,
   parseRateLimitDetails,
   resolveOllamaBaseUrl,
+  resolveVisionModel,
   sleepWithSignal,
   streamOllamaChat,
 } from '../ollama';
@@ -376,6 +377,35 @@ describe('ollama and openai-compatible client', () => {
           fetchImpl: mockFetch as unknown as typeof fetch,
         }),
       ).rejects.toThrow(/401 Unauthorized.*https:\/\/ollama\.com.*API key/is);
+    });
+
+    it('routes Groq vision requests away from text-only or retired Groq models to qwen/qwen3.8-27b', () => {
+      expect(
+        resolveVisionModel({
+          mode: 'cloud',
+          cloudBaseUrl: 'https://api.groq.com/openai/v1',
+          chatModel: 'qwen/qwen3.8-27b',
+          visionModel: 'openai/gpt-oss-20b',
+        }),
+      ).toBe('qwen/qwen3.8-27b');
+
+      expect(
+        resolveVisionModel({
+          mode: 'cloud',
+          cloudBaseUrl: 'https://api.groq.com/openai/v1',
+          chatModel: 'openai/gpt-oss-120b',
+          visionModel: 'llama-3.2-11b-vision-preview',
+        }),
+      ).toBe('qwen/qwen3.8-27b');
+
+      expect(
+        resolveVisionModel({
+          mode: 'local',
+          cloudBaseUrl: 'https://api.groq.com/openai/v1',
+          chatModel: 'llama3.2',
+          visionModel: 'qwen2.5vl',
+        }),
+      ).toBe('qwen2.5vl');
     });
   });
 });

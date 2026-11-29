@@ -63,8 +63,8 @@ flowchart TD
 * **Zero-Restart Swapping**: Interactive dropdown selector on both the **Overlay HUD** and **Workspace Dashboard**.
 * **Synchronized State**: Selecting any model immediately propagates across the application via `store:update-settings` $\rightarrow$ `store:changed`.
 * **Preset Catalog**:
-  - `qwen/qwen3.8-27b` — ⚡ *Ultra-Fast · Live Meetings (95ms TTFT)*
-  - `openai/gpt-oss-20b` — 🚀 *High Throughput (~1,339 tok/s · Vision Enabled)*
+  - `qwen/qwen3.8-27b` — ⚡ *Ultra-Fast · Live Meetings & Vision (95ms TTFT)*
+  - `openai/gpt-oss-20b` — 🚀 *High Throughput (~1,339 tok/s · Text)*
   - `openai/gpt-oss-120b` — 🧠 *Deep Reasoning & System Design*
   - `llama-3.3-70b-versatile` — *Versatile 70B Reasoning*
   - `llama-3.1-8b-instant` — *Ultra-lightweight Groq Instant*
@@ -76,7 +76,7 @@ flowchart TD
   2. **File Picker (📎 Paperclip)**: Select multiple `PNG`, `JPG`, `WebP` files from disk.
   3. **Screen Snip (📷 / `Ctrl+Shift+S`)**: Snip multiple regions to accumulate them into the queue.
 * **Thumbnail Carousel**: Displays numbered `#1`, `#2`, `#3` badges with individual `(x)` deletion and "Clear all" actions.
-* **Vision Auto-Routing**: Automatically routes to the vision model (`openai/gpt-oss-20b` or local Ollama vision model) whenever images are attached. Supports explicit prompt directions (*"Compare architecture in Image #1 with the code in Image #2"*).
+* **Vision Auto-Routing**: Automatically routes to the vision model (`qwen/qwen3.8-27b` on Groq or local Ollama vision model) whenever images are attached. Supports explicit prompt directions (*"Compare architecture in Image #1 with the code in Image #2"*).
 
 ### 🎙️ Dual-Channel Audio Transcription (WASAPI Loopback)
 * **Simultaneous Audio Capture**: Captures meeting interviewers/attendees via Windows WASAPI loopback without virtual audio cables, while simultaneously recording your microphone.
@@ -105,8 +105,8 @@ flowchart TD
 
 | Model / Endpoint | TTFT (Time-To-First-Token) | Total Response Duration | Measured Output Speed | Primary Use Case |
 | :--- | :--- | :--- | :--- | :--- |
-| **`qwen/qwen3.8-27b`** | **95 ms** | **212 ms (0.21s)** | **~709 tokens/sec** | **Live Meetings & Technical Q&A** |
-| **`openai/gpt-oss-20b`** | **651 ms** | **707 ms (0.71s)** | **~1,339 tokens/sec** | **High-Throughput Vision Analysis** |
+| **`qwen/qwen3.8-27b`** | **95 ms** | **212 ms (0.21s)** | **~709 tokens/sec** | **Live Meetings, Technical Q&A & Vision** |
+| **`openai/gpt-oss-20b`** | **651 ms** | **707 ms (0.71s)** | **~1,339 tokens/sec** | **High-Throughput Text Analysis** |
 | **`openai/gpt-oss-120b`** | **892 ms** | **1.02 s** | **~597 tokens/sec** | **System Architecture & Hard LeetCode** |
 | **`whisper-large-v3-turbo`**| — | **312 ms** | Real-time audio | **Dual-Channel Meeting Transcription** |
 

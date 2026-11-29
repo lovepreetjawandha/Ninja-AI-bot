@@ -574,7 +574,7 @@ export const DashboardApp: React.FC = () => {
                           updateOllama({
                             cloudBaseUrl: 'https://api.groq.com/openai/v1',
                             chatModel: 'qwen/qwen3.8-27b',
-                            visionModel: 'openai/gpt-oss-20b',
+                            visionModel: 'qwen/qwen3.8-27b',
                           })
                         }
                         className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
@@ -744,11 +744,10 @@ export const DashboardApp: React.FC = () => {
                         onChange={(e) => updateOllama({ visionModel: e.target.value })}
                         className="h-10 w-full rounded-lg border border-white/12 bg-[#17181c] px-3 font-mono text-xs text-zinc-100 outline-none hover:border-white/25 focus:border-cyan-500/50 cursor-default truncate"
                       >
-                        <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Groq Multi-modal/Vision)</option>
+                        <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Groq Multimodal Vision)</option>
                         <option value="qwen2.5vl">qwen2.5vl (Local Ollama Vision)</option>
-                        <option value="llama-3.2-11b-vision-preview">llama-3.2-11b-vision-preview (Groq)</option>
                         <option value="gemma4:31b">gemma4:31b (Ollama Cloud)</option>
-                        {!['openai/gpt-oss-20b', 'qwen2.5vl', 'llama-3.2-11b-vision-preview', 'gemma4:31b'].includes(ollama.visionModel) && (
+                        {!['qwen/qwen3.8-27b', 'qwen2.5vl', 'gemma4:31b'].includes(ollama.visionModel) && (
                           <option value={ollama.visionModel}>{ollama.visionModel} (Custom)</option>
                         )}
                       </select>

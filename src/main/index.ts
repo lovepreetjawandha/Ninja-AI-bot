@@ -17,7 +17,7 @@ import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
 import { accumulateTranscript } from '../shared/transcriptAccumulator';
 import { redactSecretsFromText, sanitizeSettingsForExport } from '../shared/diagnostics';
 import { parseDotEnv, upsertDotEnvKey } from '../shared/env';
-import { listOllamaModels, streamOllamaChat } from '../shared/ollama';
+import { listOllamaModels, resolveVisionModel, streamOllamaChat } from '../shared/ollama';
 import { buildChatMessages, buildSessionReportMessages } from '../shared/promptBuilder';
 import { DEFAULT_SHORTCUTS, isValidAccelerator } from '../shared/shortcuts';
 import {
@@ -638,7 +638,7 @@ function executeOllamaAsk(payload: {
   const hasImages = allImages.length > 0;
   const model =
     hasImages || payload.useVisionModel
-      ? ollamaSettings.visionModel || ollamaSettings.chatModel
+      ? resolveVisionModel(ollamaSettings)
       : ollamaSettings.chatModel;
 
   const requestId = createId('req');

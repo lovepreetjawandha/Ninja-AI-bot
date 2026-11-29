@@ -8,19 +8,48 @@ export interface ModelPreset {
   category: 'groq' | 'local' | 'other';
 }
 
+export const DEFAULT_GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
+
+const GROQ_NON_VISION_OR_RETIRED_MODELS = new Set([
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-safeguard-20b',
+  'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'llama-3.2-11b-vision-preview',
+  'allam-2-7b',
+]);
+
+export function isGroqNonVisionModel(model: string): boolean {
+  return GROQ_NON_VISION_OR_RETIRED_MODELS.has(model.trim());
+}
+
+export function resolveVisionModel(
+  settings: Pick<OllamaSettings, 'mode' | 'cloudBaseUrl' | 'chatModel' | 'visionModel'>,
+): string {
+  const configured = (settings.visionModel || settings.chatModel || '').trim();
+  const isGroqCloud =
+    settings.mode === 'cloud' && settings.cloudBaseUrl.toLowerCase().includes('groq.com');
+
+  if (isGroqCloud && (!configured || isGroqNonVisionModel(configured))) {
+    return DEFAULT_GROQ_VISION_MODEL;
+  }
+  return configured || settings.chatModel;
+}
+
 export const RECOMMENDED_MEETING_MODELS: ModelPreset[] = [
   {
     id: 'qwen/qwen3.8-27b',
     name: 'qwen/qwen3.8-27b',
     speed: '95ms TTFT · 212ms Total (~709 tok/s)',
-    badge: '⚡ Ultra-Fast · Live Meetings',
+    badge: '⚡ Ultra-Fast · Live Meetings & Vision',
     category: 'groq',
   },
   {
     id: 'openai/gpt-oss-20b',
     name: 'openai/gpt-oss-20b',
     speed: '651ms TTFT · 707ms Total (~1,339 tok/s)',
-    badge: '🚀 High Throughput',
+    badge: '🚀 High Throughput (Text)',
     category: 'groq',
   },
   {

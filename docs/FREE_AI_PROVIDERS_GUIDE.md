@@ -29,8 +29,8 @@ Groq uses custom **Language Processing Units (LPUs)** designed specifically for 
 4. Click the **⚡ Groq (Free · ~500 tok/s)** preset pill:
    - **Cloud Base URL**: `https://api.groq.com/openai/v1`
    - **Cloud API Key**: Paste your `gsk_...` key.
-   - **Chat Model**: `llama-3.3-70b-versatile` (or `llama-3.1-8b-instant` for maximum speed).
-   - **Vision Model**: `llama-3.2-11b-vision-preview`.
+   - **Chat Model**: `qwen/qwen3.8-27b` (or `openai/gpt-oss-20b` / `llama-3.3-70b-versatile` for text-only).
+   - **Vision Model**: `qwen/qwen3.8-27b` (Groq multimodal vision).
 5. Click **Test & load models** → **Save & apply settings**.
 
 > **Why Groq never chokes in interviews**: With 14,400 free requests per day, you can ask 200 questions in an hour-long interview and consume less than 1.5% of your daily quota!

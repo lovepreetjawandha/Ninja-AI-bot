@@ -1,3 +1,4 @@
+import { DEFAULT_GROQ_VISION_MODEL, isGroqNonVisionModel } from './ollama';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 import type {
   AppSettings,
@@ -159,22 +160,38 @@ function applyEnvApiKeyFallback(
   store: PersistedStore,
   env: Record<string, string | undefined>,
 ): PersistedStore {
+  let ollama = { ...store.settings.ollama };
+  let changed = false;
+
   const groqKey = env.GROQ_API_KEY?.replace(/[\r\n]/g, '').trim();
-  if (!groqKey || store.settings.ollama.cloudApiKey.trim().length > 0) {
-    return store;
+  if (groqKey && ollama.cloudApiKey.trim().length === 0) {
+    ollama.cloudApiKey = groqKey;
+    changed = true;
+    const isDefaultOllamaCloudUrl = ollama.cloudBaseUrl.replace(/\/+$/, '') === 'https://ollama.com';
+    if (groqKey.startsWith('gsk_') && isDefaultOllamaCloudUrl) {
+      ollama.mode = 'cloud';
+      ollama.cloudBaseUrl = GROQ_OPENAI_BASE_URL;
+      if (ollama.chatModel === 'llama3.2') {
+        ollama.chatModel = 'qwen/qwen3.8-27b';
+      }
+      if (ollama.visionModel === 'qwen2.5vl') {
+        ollama.visionModel = DEFAULT_GROQ_VISION_MODEL;
+      }
+    }
   }
 
-  const ollama = { ...store.settings.ollama, cloudApiKey: groqKey };
-  const isDefaultOllamaCloudUrl = ollama.cloudBaseUrl.replace(/\/+$/, '') === 'https://ollama.com';
-  if (groqKey.startsWith('gsk_') && isDefaultOllamaCloudUrl) {
-    ollama.mode = 'cloud';
-    ollama.cloudBaseUrl = GROQ_OPENAI_BASE_URL;
-    if (ollama.chatModel === 'llama3.2') {
-      ollama.chatModel = 'qwen/qwen3.8-27b';
-    }
-    if (ollama.visionModel === 'qwen2.5vl') {
-      ollama.visionModel = 'openai/gpt-oss-20b';
-    }
+  // Ensure Groq Cloud never stays stuck on a text-only or retired Groq vision model
+  if (
+    ollama.mode === 'cloud' &&
+    ollama.cloudBaseUrl.toLowerCase().includes('groq.com') &&
+    isGroqNonVisionModel(ollama.visionModel)
+  ) {
+    ollama.visionModel = DEFAULT_GROQ_VISION_MODEL;
+    changed = true;
+  }
+
+  if (!changed) {
+    return store;
   }
 
   return {

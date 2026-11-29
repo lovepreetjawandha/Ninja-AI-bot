@@ -134,4 +134,20 @@ describe('storage helpers', () => {
       GROQ_API_KEY: 'gsk_added',
     });
   });
+
+  it('migrates text-only openai/gpt-oss-20b visionModel on Groq Cloud to qwen/qwen3.8-27b', () => {
+    const hydrated = hydrateStore({
+      settings: {
+        ollama: {
+          mode: 'cloud',
+          cloudBaseUrl: 'https://api.groq.com/openai/v1',
+          cloudApiKey: 'gsk_test123',
+          chatModel: 'qwen/qwen3.8-27b',
+          visionModel: 'openai/gpt-oss-20b',
+        },
+      },
+    });
+
+    expect(hydrated.settings.ollama.visionModel).toBe('qwen/qwen3.8-27b');
+  });
 });

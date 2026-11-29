@@ -23,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import { formatAcceleratorForDisplay, SHORTCUT_LABELS } from '../../shared/shortcuts';
@@ -336,7 +337,7 @@ export const DashboardApp: React.FC = () => {
 
   if (!store) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#111214] text-sm text-zinc-400">
+      <div className="flex h-screen w-screen items-center justify-center rounded-xl border border-white/12 bg-[#111214]/98 text-sm text-zinc-400">
         Loading workspace...
       </div>
     );
@@ -399,7 +400,27 @@ export const DashboardApp: React.FC = () => {
     docFilter === 'all' ? store.documents : store.documents.filter((d) => d.kind === docFilter);
 
   return (
-    <div className="flex h-screen w-screen bg-[#111214] text-zinc-100 select-none">
+    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-xl border border-white/12 bg-[#111214]/98 text-zinc-100 select-none">
+      {/* Frameless Draggable Titlebar */}
+      <header className="app-drag flex h-9 shrink-0 items-center justify-between border-b border-white/8 bg-[#131417]/98 px-3.5">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-emerald-400" />
+          <span className="text-xs font-medium tracking-tight text-zinc-200">Ninja AI — Workspace</span>
+          <span className="font-mono text-[10px] text-zinc-500">D: local</span>
+        </div>
+        <div className="app-no-drag flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void window.ninjaApi.window.openDashboard()}
+            title="Hide Dashboard (Ctrl+Shift+D)"
+            className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-white/8 hover:text-zinc-100 transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
       {/* Sidebar */}
       <aside className="flex w-60 shrink-0 flex-col border-r border-white/8 bg-[#131417] p-4">
         <div className="mb-6 flex items-center justify-between px-2">
@@ -1561,7 +1582,7 @@ export const DashboardApp: React.FC = () => {
                   },
                   {
                     label: 'Dashboard screen-share privacy protection',
-                    desc: 'When enabled, uses Windows DWM content protection on the Dashboard (note: Windows masks protected windows black in screenshots).',
+                    desc: 'Excludes the Dashboard from OS screen capture (transparent on Windows 10 2004+/11; older Windows builds may mask it black).',
                     active: Boolean(winSettings.hideDashboardFromScreenCapture),
                     onClick: () => {
                       const next = !winSettings.hideDashboardFromScreenCapture;
@@ -1710,6 +1731,7 @@ export const DashboardApp: React.FC = () => {
           )}
         </div>
       </main>
+      </div>
     </div>
   );
 };

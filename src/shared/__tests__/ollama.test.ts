@@ -323,5 +323,59 @@ describe('ollama and openai-compatible client', () => {
         }),
       ).rejects.toThrow(/Rate limit reached \(429\)/i);
     });
+
+    it('fails fast with an actionable error when cloud mode has an empty API key', async () => {
+      const mockFetch = vi.fn();
+
+      await expect(
+        streamOllamaChat({
+          settings: {
+            ...baseSettings,
+            mode: 'cloud',
+            cloudBaseUrl: 'https://ollama.com',
+            cloudApiKey: '   ',
+          },
+          model: 'qwen/qwen3.8-27b',
+          messages: [{ role: 'user', content: 'hello' }],
+          onDelta: () => {},
+          fetchImpl: mockFetch as unknown as typeof fetch,
+        }),
+      ).rejects.toThrow(/Cloud API key is missing/i);
+
+      await expect(
+        listOllamaModels(
+          {
+            ...baseSettings,
+            mode: 'cloud',
+            cloudBaseUrl: 'https://api.groq.com/openai/v1',
+            cloudApiKey: '',
+          },
+          mockFetch as unknown as typeof fetch,
+        ),
+      ).rejects.toThrow(/Cloud API key is missing/i);
+
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('surfaces clear provider and API key guidance on 401 Unauthorized', async () => {
+      const mockFetch = vi.fn(
+        async () => new Response('{"error":"Unauthorized"}', { status: 401 }),
+      );
+
+      await expect(
+        streamOllamaChat({
+          settings: {
+            ...baseSettings,
+            mode: 'cloud',
+            cloudBaseUrl: 'https://ollama.com',
+            cloudApiKey: 'gsk_wrong_provider_key',
+          },
+          model: 'qwen/qwen3.8-27b',
+          messages: [{ role: 'user', content: 'hello' }],
+          onDelta: () => {},
+          fetchImpl: mockFetch as unknown as typeof fetch,
+        }),
+      ).rejects.toThrow(/401 Unauthorized.*https:\/\/ollama\.com.*API key/is);
+    });
   });
 });

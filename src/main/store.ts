@@ -20,7 +20,7 @@ export class LocalStoreManager {
     try {
       if (fs.existsSync(this.filePath)) {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
-        return hydrateStore(JSON.parse(raw));
+        return hydrateStore(JSON.parse(raw), process.env);
       }
     } catch (err) {
       this.logger?.error(
@@ -28,7 +28,7 @@ export class LocalStoreManager {
         `Failed to parse store at ${this.filePath}; initializing defaults: ${String(err)}`,
       );
     }
-    return createDefaultStore();
+    return hydrateStore(createDefaultStore(), process.env);
   }
 
   private persist(): void {

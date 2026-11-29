@@ -1,10 +1,14 @@
 import json
+import os
+import tempfile
 import unittest
 import numpy as np
 
 from stt_sidecar import (
     VadSegmenter,
     compute_rms,
+    is_groq_whisper_config,
+    load_dotenv_key,
     normalize_audio_to_16k_mono,
     parse_command_line,
 )
@@ -71,6 +75,20 @@ class TestSttSidecar(unittest.TestCase):
         self.assertEqual(cmd, {"type": "stop"})
         self.assertIsNone(parse_command_line(""))
         self.assertIsNone(parse_command_line("invalid json"))
+
+    def test_is_groq_whisper_config(self):
+        self.assertTrue(is_groq_whisper_config("gsk_abc123", "https://ollama.com"))
+        self.assertTrue(is_groq_whisper_config("custom_key", "https://api.groq.com/openai/v1"))
+        self.assertFalse(is_groq_whisper_config("sk-or-v1-abc", "https://openrouter.ai/api/v1"))
+        self.assertFalse(is_groq_whisper_config("", "https://api.groq.com/openai/v1"))
+
+    def test_load_dotenv_key_reads_groq_key(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = os.path.join(tmpdir, ".env")
+            with open(env_path, "w", encoding="utf-8") as fh:
+                fh.write('# comment\nGROQ_API_KEY="gsk_from_dotenv_999"\n')
+            self.assertEqual(load_dotenv_key("GROQ_API_KEY", env_path), "gsk_from_dotenv_999")
+            self.assertIsNone(load_dotenv_key("MISSING_KEY", env_path))
 
 
 if __name__ == "__main__":

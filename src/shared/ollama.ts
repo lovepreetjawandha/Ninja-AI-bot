@@ -129,6 +129,33 @@ interface RawOpenAiModelsResponse {
   }>;
 }
 
+export function assertCloudAuthConfigured(
+  settings: Pick<OllamaSettings, 'mode' | 'cloudApiKey'>,
+  baseUrl: string,
+): void {
+  if (settings.mode === 'cloud' && !settings.cloudApiKey?.trim()) {
+    throw new Error(
+      `Cloud API key is missing for ${baseUrl}. Add your API key in Dashboard -> Ollama & models, or switch to Local Ollama.`,
+    );
+  }
+}
+
+export function formatHttpFailureError(
+  context: string,
+  status: number,
+  statusText: string,
+  body: string,
+  baseUrl: string,
+): Error {
+  if (status === 401 || status === 403) {
+    const detail = body ? ` Details: ${body}` : '';
+    return new Error(
+      `${context} (${status} Unauthorized) for ${baseUrl}. Verify your Cloud API key and provider preset in Dashboard -> Ollama & models.${detail}`,
+    );
+  }
+  return new Error(`${context} (${status}): ${body || statusText}`);
+}
+
 export async function listOllamaModels(
   settings: Pick<OllamaSettings, 'mode' | 'localBaseUrl' | 'cloudBaseUrl' | 'cloudApiKey'>,
   fetchImpl: typeof fetch = fetch,
@@ -136,6 +163,7 @@ export async function listOllamaModels(
   timeoutMs: number = 15000,
 ): Promise<OllamaModelInfo[]> {
   const baseUrl = resolveOllamaBaseUrl(settings);
+  assertCloudAuthConfigured(settings, baseUrl);
   const timeoutController = new AbortController();
   const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
 
@@ -158,7 +186,7 @@ export async function listOllamaModels(
 
       if (!response.ok) {
         const body = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
-        throw new Error(`Models query failed (${response.status}): ${body || response.statusText}`);
+        throw formatHttpFailureError('Models query failed', response.status, response.statusText, body, baseUrl);
       }
 
       const data = (await response.json()) as RawOpenAiModelsResponse;
@@ -179,7 +207,7 @@ export async function listOllamaModels(
 
     if (!response.ok) {
       const body = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
-      throw new Error(`Ollama /api/tags failed (${response.status}): ${body || response.statusText}`);
+      throw formatHttpFailureError('Ollama /api/tags failed', response.status, response.statusText, body, baseUrl);
     }
 
     const data = (await response.json()) as RawOllamaTagResponse;
@@ -356,6 +384,7 @@ export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<
   const fetchImpl = params.fetchImpl ?? fetch;
   const startedAt = Date.now();
   const baseUrl = resolveOllamaBaseUrl(params.settings);
+  assertCloudAuthConfigured(params.settings, baseUrl);
   const useOpenAi = isOpenAiCompatible(baseUrl);
   const maxRetries = params.maxRetries ?? 3;
   let attempt = 0;
@@ -452,7 +481,7 @@ export async function streamOllamaChat(params: StreamOllamaChatParams): Promise<
 
     if (!response.ok) {
       const errText = await response.text().catch((err) => `[unreadable body: ${String(err)}]`);
-      throw new Error(`Chat completion failed (${response.status}): ${errText || response.statusText}`);
+      throw formatHttpFailureError('Chat completion failed', response.status, response.statusText, errText, baseUrl);
     }
 
     if (!response.body) {

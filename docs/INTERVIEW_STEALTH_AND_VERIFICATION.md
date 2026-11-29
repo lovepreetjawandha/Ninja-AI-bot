@@ -66,7 +66,7 @@ When participating in a high-stakes interview while sharing your full screen, ca
   - **You see**: The Ninja AI floating HUD, question transcripts, and AI answers directly overlaid on top of your editor/browser.
   - **The Interviewer sees**: Clean wallpaper, code editor, or slides. The Ninja AI HUD is completely excluded from the video stream by Windows at the compositor level.
 - **Preventing Screen-Share Black Box Artifacts**:
-  Standard opaque windows (`dashboardWin`) render as a solid pitch-black rectangle if content protection is applied under DWM. Ninja AI permanently disables content protection on `dashboardWin` and auto-hides it during snips, ensuring zero black boxes or unintended window exposure.
+  Standard opaque framed windows render as a solid pitch-black rectangle if content protection is applied under Windows 10 DWM/DXGI capture. Ninja AI configures both `overlayWin` and `dashboardWin` as frameless, transparent layered windows (`frame: false`, `transparent: true`, `backgroundColor: '#00000000'`) and auto-hides them during snips, ensuring transparent capture exclusion with zero black boxes.
 - **Taskbar & Tray Stealth**:
   An invisible Win32 owner window (`parent: getHiddenOwner()`) prevents Ninja AI from ever showing up in the Windows running applications taskbar. The application remains quietly accessible via the system tray daemon.
 

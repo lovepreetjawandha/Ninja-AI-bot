@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseDotEnv, upsertDotEnvKey } from '../env';
 import {
   createDefaultStore,
   createSession,
@@ -74,5 +75,63 @@ describe('storage helpers', () => {
     expect(md).toContain('**System**: Walk through caching strategy.');
     expect(md).toContain('### Q: Caching strategy?');
     expect(md).toContain('Use read-through Redis with jittered TTL.');
+  });
+
+  it('hydrates empty cloudApiKey from GROQ_API_KEY env and aligns Groq endpoint when unconfigured', () => {
+    const hydrated = hydrateStore(
+      {
+        settings: {
+          ollama: {
+            mode: 'cloud',
+            cloudBaseUrl: 'https://ollama.com',
+            cloudApiKey: '',
+            chatModel: 'qwen/qwen3.8-27b',
+          },
+        },
+      },
+      { GROQ_API_KEY: 'gsk_env_fallback_123456' },
+    );
+
+    expect(hydrated.settings.ollama.mode).toBe('cloud');
+    expect(hydrated.settings.ollama.cloudApiKey).toBe('gsk_env_fallback_123456');
+    expect(hydrated.settings.ollama.cloudBaseUrl).toBe('https://api.groq.com/openai/v1');
+  });
+
+  it('preserves explicit stored cloudApiKey over GROQ_API_KEY env fallback', () => {
+    const hydrated = hydrateStore(
+      {
+        settings: {
+          ollama: {
+            mode: 'cloud',
+            cloudBaseUrl: 'https://openrouter.ai/api/v1',
+            cloudApiKey: 'sk-or-v1-explicit-key',
+          },
+        },
+      },
+      { GROQ_API_KEY: 'gsk_env_fallback_123456' },
+    );
+
+    expect(hydrated.settings.ollama.cloudApiKey).toBe('sk-or-v1-explicit-key');
+    expect(hydrated.settings.ollama.cloudBaseUrl).toBe('https://openrouter.ai/api/v1');
+  });
+
+  it('parses and upserts .env keys cleanly without dropping existing entries', () => {
+    const raw = '# comment\nOTHER_KEY="abc"\nGROQ_API_KEY=old_key\n';
+    expect(parseDotEnv(raw)).toEqual({
+      OTHER_KEY: 'abc',
+      GROQ_API_KEY: 'old_key',
+    });
+
+    const updated = upsertDotEnvKey(raw, 'GROQ_API_KEY', 'gsk_new_key');
+    expect(parseDotEnv(updated)).toEqual({
+      OTHER_KEY: 'abc',
+      GROQ_API_KEY: 'gsk_new_key',
+    });
+
+    const appended = upsertDotEnvKey('FOO=bar\n', 'GROQ_API_KEY', 'gsk_added');
+    expect(parseDotEnv(appended)).toEqual({
+      FOO: 'bar',
+      GROQ_API_KEY: 'gsk_added',
+    });
   });
 });

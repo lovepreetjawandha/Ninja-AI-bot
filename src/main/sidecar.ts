@@ -12,6 +12,14 @@ import type {
 } from '../shared/types';
 import type { DiagnosticLogger } from './logger';
 
+export function formatSidecarExitError(code: number | null): string | null {
+  if (code === null || code === 0) return null;
+  if (code === 3221225477 || code === 3221226356) {
+    return `Local Whisper crashed (exit ${code}). Update Microsoft VC++ 2015-2022 Redistributable (x64 >= 14.40) for offline Whisper, or set a Groq API key in Dashboard -> Ollama & models.`;
+  }
+  return `Audio sidecar exited unexpectedly (code ${code}). Check Dashboard -> Audio & Whisper.`;
+}
+
 export class SttSidecarManager {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private stdoutBuffer = '';
@@ -193,6 +201,10 @@ export class SttSidecarManager {
       this.proc = null;
       this.running = false;
       this.logger?.info('SttSidecar', `Exited with code ${String(code)}`);
+      const exitError = formatSidecarExitError(code);
+      if (exitError) {
+        this.emit({ type: 'error', message: exitError });
+      }
       this.emit({ type: 'status', state: 'stopped', detail: code ? `Exited (${code})` : undefined });
     });
 

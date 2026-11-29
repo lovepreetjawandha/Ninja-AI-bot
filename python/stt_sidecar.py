@@ -32,6 +32,47 @@ DEFAULT_WHISPER_CACHE = os.environ.get(
     "NINJA_WHISPER_CACHE",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "whisper-cache"),
 )
+DEFAULT_DOTENV_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    ".env",
+)
+
+
+def load_dotenv_key(key: str, env_path: Optional[str] = None) -> Optional[str]:
+    """Read a single key from a .env file without requiring third-party packages."""
+    target = env_path or DEFAULT_DOTENV_PATH
+    try:
+        if not os.path.isfile(target):
+            return None
+        with open(target, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() != key:
+                    continue
+                val = v.strip()
+                if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+                    val = val[1:-1]
+                val = val.strip()
+                return val or None
+    except Exception:
+        return None
+    return None
+
+
+def is_groq_whisper_config(cloud_api_key: Optional[str], cloud_base_url: Optional[str]) -> bool:
+    """Return True only when the configured key/endpoint targets Groq Whisper."""
+    clean_key = str(cloud_api_key or "").strip()
+    if not clean_key:
+        return False
+    base = str(cloud_base_url or "").strip().lower()
+    return "groq.com" in base or clean_key.startswith("gsk_")
 
 
 def compute_rms(samples: np.ndarray) -> float:
@@ -513,19 +554,13 @@ class LiveCaptureRunner:
 
     def stop(self) -> None:
         self._stop_event.set()
-        with self._streams_lock:
-            for s in self._active_streams:
-                try:
-                    s.stop_stream()
-                    s.close()
-                except Exception:
-                    pass
-            self._active_streams.clear()
-
         for t in self._threads:
-            t.join(timeout=1.5)
+            t.join(timeout=2.5)
+        still_alive = any(t.is_alive() for t in self._threads)
         self._threads.clear()
-        if self._pyaudio is not None:
+        with self._streams_lock:
+            self._active_streams.clear()
+        if self._pyaudio is not None and not still_alive:
             try:
                 self._pyaudio.terminate()
             except Exception:
@@ -566,9 +601,16 @@ class LiveCaptureRunner:
         self._channel_enabled["mic"] = bool(config.get("captureMic", True))
         self._channel_enabled["system"] = bool(config.get("captureSystem", True))
 
-        cloud_api_key = str(config.get("cloudApiKey") or os.environ.get("GROQ_API_KEY") or "").strip() or None
+        raw_cloud_key = str(config.get("cloudApiKey") or "").strip() or None
+        raw_cloud_url = str(config.get("cloudBaseUrl") or "").strip() or None
+        if is_groq_whisper_config(raw_cloud_key, raw_cloud_url):
+            cloud_api_key = raw_cloud_key
+        else:
+            env_groq_key = (os.environ.get("GROQ_API_KEY") or load_dotenv_key("GROQ_API_KEY") or "").strip() or None
+            cloud_api_key = env_groq_key if is_groq_whisper_config(env_groq_key, "https://api.groq.com/openai/v1") else None
+
         self._cloud_api_key = cloud_api_key
-        self._cloud_base_url = str(config.get("cloudBaseUrl") or "").strip() or None
+        self._cloud_base_url = raw_cloud_url if (raw_cloud_url and "groq.com" in raw_cloud_url.lower()) else None
 
         if cloud_api_key:
             emit_event({"type": "status", "state": "loading", "detail": "Starting dual-channel capture with Groq Whisper Cloud (Ultra Fast)..."})
@@ -607,12 +649,15 @@ class LiveCaptureRunner:
         meter.start()
 
         if backend == "pyaudiowpatch":
-            self._start_pyaudiowpatch_threads(
+            started = self._start_pyaudiowpatch_threads(
                 mic_device_id=config.get("micDeviceId"),
                 system_device_id=config.get("systemDeviceId"),
                 vad_threshold=vad_threshold,
                 enqueue_segments=True,
             )
+            if not started:
+                self.stop()
+                return
         else:
             emit_event(
                 {
@@ -620,6 +665,8 @@ class LiveCaptureRunner:
                     "message": "Please install PyAudioWPatch for reliable Windows WASAPI loopback capture.",
                 }
             )
+            self.stop()
+            return
 
         active_model = "whisper-large-v3-turbo (Groq Cloud)" if cloud_api_key else model_name
         emit_event({"type": "ready", "backend": backend, "model": active_model})
@@ -696,7 +743,7 @@ class LiveCaptureRunner:
         system_device_id: Optional[str],
         vad_threshold: float,
         enqueue_segments: bool = True,
-    ) -> None:
+    ) -> bool:
         import pyaudiowpatch as pyaudio  # type: ignore
 
         if self._pyaudio is None:
@@ -756,7 +803,7 @@ class LiveCaptureRunner:
 
         if not streams_to_run:
             emit_event({"type": "error", "message": "Both microphone and system audio loopback failed to initialize."})
-            return
+            return False
 
         for channel, stream, rate, channels, info in streams_to_run:
             t = threading.Thread(
@@ -767,6 +814,7 @@ class LiveCaptureRunner:
             )
             self._threads.append(t)
             t.start()
+        return True
 
     def _pyaudio_capture_worker(
         self,

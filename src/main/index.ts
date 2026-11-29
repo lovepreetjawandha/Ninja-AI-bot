@@ -16,6 +16,7 @@ import {
 import { shouldTriggerAutoAnswer } from '../shared/autoAnswer';
 import { accumulateTranscript } from '../shared/transcriptAccumulator';
 import { redactSecretsFromText, sanitizeSettingsForExport } from '../shared/diagnostics';
+import { parseDotEnv, upsertDotEnvKey } from '../shared/env';
 import { listOllamaModels, streamOllamaChat } from '../shared/ollama';
 import { buildChatMessages, buildSessionReportMessages } from '../shared/promptBuilder';
 import { DEFAULT_SHORTCUTS, isValidAccelerator } from '../shared/shortcuts';
@@ -55,6 +56,36 @@ if (process.platform === 'win32') {
 const appRoot = app.isPackaged
   ? path.dirname(process.execPath)
   : path.resolve(__dirname, '..', '..');
+const envFilePath = path.join(appRoot, '.env');
+
+function loadDotEnvIntoProcess(): void {
+  try {
+    if (!fs.existsSync(envFilePath)) return;
+    const parsed = parseDotEnv(fs.readFileSync(envFilePath, 'utf-8'));
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!process.env[k] && v.length > 0) {
+        process.env[k] = v;
+      }
+    }
+  } catch {
+    // non-fatal if .env is unreadable
+  }
+}
+
+function persistGroqApiKeyToDotEnv(apiKey: string): void {
+  const clean = apiKey.replace(/[\r\n]/g, '').trim();
+  if (!clean) return;
+  try {
+    const existing = fs.existsSync(envFilePath) ? fs.readFileSync(envFilePath, 'utf-8') : '';
+    const updated = upsertDotEnvKey(existing, 'GROQ_API_KEY', clean);
+    fs.writeFileSync(envFilePath, updated, 'utf-8');
+    process.env.GROQ_API_KEY = clean;
+  } catch (err) {
+    logger?.warn('Env', `Failed to persist GROQ_API_KEY to .env: ${String(err)}`);
+  }
+}
+
+loadDotEnvIntoProcess();
 const storagePaths: StoragePathsInfo = resolveStoragePaths(appRoot);
 const electronUserDataDir = path.join(storagePaths.dataDir, 'electron-userdata');
 fs.mkdirSync(electronUserDataDir, { recursive: true });
@@ -310,7 +341,11 @@ function createDashboardWindow(): BrowserWindow {
     minWidth: 880,
     minHeight: 540,
     center: true,
-    backgroundColor: '#111214',
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: true,
+    resizable: true,
     autoHideMenuBar: true,
     show: false,
     skipTaskbar: true,
@@ -325,10 +360,11 @@ function createDashboardWindow(): BrowserWindow {
     },
   });
 
-  // Explicitly NEVER call setContentProtection(true) on dashboardWin.
-  // Content protection causes Windows DWM to paint a massive solid black box over the entire
-  // window during Google Meet screen sharing and screenshots.
-  dashboardWin.setContentProtection(false);
+  // Honor the user's "Dashboard screen-share privacy protection" setting.
+  // On Windows 10 2004+ (build 19041+) and Windows 11, Electron's setContentProtection(true)
+  // uses WDA_EXCLUDEFROMCAPTURE to hide the window transparently during screen shares.
+  const winSettings = storeManager.getState().settings.window;
+  applyDashboardContentProtection(Boolean(winSettings.hideDashboardFromScreenCapture));
   dashboardWin.setSkipTaskbar(true);
   loadWindowRoute(dashboardWin, 'dashboard');
 
@@ -365,6 +401,15 @@ function createDashboardWindow(): BrowserWindow {
   });
 
   return dashboardWin;
+}
+
+function applyDashboardContentProtection(enabled: boolean): void {
+  if (dashboardWin && !dashboardWin.isDestroyed()) {
+    dashboardWin.setContentProtection(enabled);
+    // Use layered alpha composition (< 1 opacity) when protected so Windows DWM
+    // excludes the window transparently like the overlay instead of painting a black box.
+    dashboardWin.setOpacity(enabled ? 0.99 : 1);
+  }
 }
 
 function toggleDashboardVisibility(): void {
@@ -981,8 +1026,17 @@ function registerIpcHandlers(): void {
         overlayWin.setIgnoreMouseEvents(next.settings.window.mousePassthrough, { forward: true });
       }
       if (dashboardWin && !dashboardWin.isDestroyed()) {
-        dashboardWin.setContentProtection(false);
+        applyDashboardContentProtection(Boolean(next.settings.window.hideDashboardFromScreenCapture));
         dashboardWin.setSkipTaskbar(true);
+      }
+    }
+    if (patch.ollama?.cloudApiKey !== undefined) {
+      const nextKey = next.settings.ollama.cloudApiKey.trim();
+      const isGroq =
+        nextKey.startsWith('gsk_') ||
+        next.settings.ollama.cloudBaseUrl.toLowerCase().includes('groq.com');
+      if (isGroq && nextKey.length > 0) {
+        persistGroqApiKeyToDotEnv(nextKey);
       }
     }
     if (patch.shortcuts) {
@@ -1421,9 +1475,7 @@ function registerIpcHandlers(): void {
         window: { ...state.settings.window, hideDashboardFromScreenCapture: enabled },
       },
     }));
-    if (dashboardWin && !dashboardWin.isDestroyed()) {
-      dashboardWin.setContentProtection(false);
-    }
+    applyDashboardContentProtection(Boolean(enabled));
   });
 
   ipcMain.handle('window:set-hide-from-taskbar', (_evt, hidden: boolean) => {

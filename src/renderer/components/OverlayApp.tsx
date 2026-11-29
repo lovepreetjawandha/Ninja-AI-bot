@@ -750,8 +750,18 @@ export const OverlayApp: React.FC = () => {
                       </div>
                     )}
                     {t.status === 'error' ? (
-                      <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-2.5 text-xs text-red-200 select-text">
-                        {t.errorMessage || 'Model request failed.'}
+                      <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-2.5 text-xs text-red-200 select-text space-y-2">
+                        <div>{t.errorMessage || 'Model request failed.'}</div>
+                        {/(401|403|unauthorized|api key is missing)/i.test(t.errorMessage || '') && (
+                          <button
+                            type="button"
+                            onClick={() => void window.ninjaApi.window.openDashboard()}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/20 px-2 py-0.5 text-[11px] font-medium text-red-100 hover:bg-red-500/35 transition-colors cursor-default"
+                          >
+                            <LayoutDashboard className="h-3 w-3" />
+                            <span>Open Settings</span>
+                          </button>
+                        )}
                       </div>
                     ) : t.answer || t.thinking ? (
                       <MarkdownView content={t.answer} thinking={t.thinking} />
@@ -849,14 +859,26 @@ export const OverlayApp: React.FC = () => {
                         {currentTurn.errorMessage || 'Model request failed.'}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void triggerAsk(currentTurn.question, currentTurn.screenshotDataUrl, currentTurn.images)}
-                      className="shrink-0 flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-500/35 transition-colors cursor-default"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Retry</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {/(401|403|unauthorized|api key is missing)/i.test(currentTurn.errorMessage || '') && (
+                        <button
+                          type="button"
+                          onClick={() => void window.ninjaApi.window.openDashboard()}
+                          className="flex items-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-white/20 transition-colors cursor-default"
+                        >
+                          <LayoutDashboard className="h-3 w-3" />
+                          <span>Settings</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void triggerAsk(currentTurn.question, currentTurn.screenshotDataUrl, currentTurn.images)}
+                        className="flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-500/35 transition-colors cursor-default"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : currentTurn.answer || currentTurn.thinking ? (

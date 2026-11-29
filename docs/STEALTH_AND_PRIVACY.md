@@ -10,9 +10,9 @@ When you are presenting, collaborating, or participating in a video call on **Zo
   - Ninja AI invokes Electron's native `overlayWin.setContentProtection(true)` API.
   - On Windows 10/11 Desktop Window Manager (DWM), this sets the OS window display affinity to exclude the floating HUD from standard screen-capture APIs (DXGI / WGC / GDI capture used by Google Meet, Zoom, Teams, OBS, and Snipping Tool).
   - You see the transparent HUD overlaid on your screen; other meeting participants see only your underlying wallpaper or applications.
-- **DWM Content Protection Asymmetry (Zero Black Box Artifacts)**:
-  - On standard opaque windows (`dashboardWin`), Windows DWM paints a **solid pitch-black rectangle** over the window if `setContentProtection(true)` is set.
-  - To prevent this, Ninja AI explicitly configures `dashboardWin.setContentProtection(false)`. During screen snips, `dashboardWin` is automatically hidden before capture and restored after, ensuring neither black rectangles nor confidential dashboard settings ever appear in screenshots or screen shares.
+- **Frameless Layered Dashboard Protection (Zero Black Box Artifacts)**:
+  - Standard opaque framed windows on Windows 10 render as a **solid pitch-black rectangle** under `WDA_EXCLUDEFROMCAPTURE` during DXGI/WebRTC screen capture.
+  - To prevent this, Ninja AI renders `dashboardWin` as a **frameless, transparent layered window** (`frame: false`, `transparent: true`, `backgroundColor: '#00000000'`, and `setOpacity(0.99)` when protected)—matching `overlayWin`. When **Dashboard screen-share privacy protection** is enabled, Windows DWM excludes the dashboard transparently just like the overlay, and during screen snips `dashboardWin` is hidden before capture and restored after.
 - **Windows Taskbar Stealth (Zero Running App Icons)**:
   - In Windows, top-level unowned windows can receive a taskbar button upon activation even when `skipTaskbar: true` is requested.
   - Ninja AI anchors all windows to an invisible, zero-dimension Win32 owner window (`parent: getHiddenOwner()`). Under Windows Shell rules, **owned windows are 100% exempt from the taskbar running applications bar**.

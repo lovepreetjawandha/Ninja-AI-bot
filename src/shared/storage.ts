@@ -88,10 +88,15 @@ type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
 
-export function hydrateStore(raw: unknown): PersistedStore {
+export const GROQ_OPENAI_BASE_URL = 'https://api.groq.com/openai/v1';
+
+export function hydrateStore(
+  raw: unknown,
+  env: Record<string, string | undefined> = {},
+): PersistedStore {
   const defaults = createDefaultStore();
   if (!raw || typeof raw !== 'object') {
-    return defaults;
+    return applyEnvApiKeyFallback(defaults, env);
   }
 
   const parsed = raw as DeepPartial<PersistedStore>;
@@ -138,12 +143,46 @@ export function hydrateStore(raw: unknown): PersistedStore {
       ? parsed.activeSessionId
       : sessions[0]?.id ?? null;
 
+  return applyEnvApiKeyFallback(
+    {
+      version: 2,
+      settings,
+      documents,
+      sessions,
+      activeSessionId,
+    },
+    env,
+  );
+}
+
+function applyEnvApiKeyFallback(
+  store: PersistedStore,
+  env: Record<string, string | undefined>,
+): PersistedStore {
+  const groqKey = env.GROQ_API_KEY?.replace(/[\r\n]/g, '').trim();
+  if (!groqKey || store.settings.ollama.cloudApiKey.trim().length > 0) {
+    return store;
+  }
+
+  const ollama = { ...store.settings.ollama, cloudApiKey: groqKey };
+  const isDefaultOllamaCloudUrl = ollama.cloudBaseUrl.replace(/\/+$/, '') === 'https://ollama.com';
+  if (groqKey.startsWith('gsk_') && isDefaultOllamaCloudUrl) {
+    ollama.mode = 'cloud';
+    ollama.cloudBaseUrl = GROQ_OPENAI_BASE_URL;
+    if (ollama.chatModel === 'llama3.2') {
+      ollama.chatModel = 'qwen/qwen3.8-27b';
+    }
+    if (ollama.visionModel === 'qwen2.5vl') {
+      ollama.visionModel = 'openai/gpt-oss-20b';
+    }
+  }
+
   return {
-    version: 2,
-    settings,
-    documents,
-    sessions,
-    activeSessionId,
+    ...store,
+    settings: {
+      ...store.settings,
+      ollama,
+    },
   };
 }
 

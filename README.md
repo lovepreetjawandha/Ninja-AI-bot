@@ -118,7 +118,7 @@ Ninja AI has been audited and hardened according to enterprise defensive standar
 
 * **Chromium OS Sandbox**: `sandbox: true` enforced on all windows (`overlay`, `dashboard`).
 * **Context Isolation & Node Separation**: `contextIsolation: true`, `nodeIntegration: false`. No raw Node globals or `ipcRenderer` exposed to renderers.
-* **Screen Sharing Privacy & DWM Protection**: DWM content protection is applied exclusively to the floating overlay HUD. The workspace dashboard is kept `setContentProtection(false)` to prevent Windows DWM from painting solid black rectangles during screen sharing.
+* **Screen Sharing Privacy & DWM Protection**: Both the floating overlay HUD and the Workspace Dashboard use frameless, transparent layered windows (`frame: false`, `transparent: true`, `backgroundColor: '#00000000'`). When content protection is enabled (`WDA_EXCLUDEFROMCAPTURE`), Windows DWM excludes them transparently during Google Meet/Zoom screen sharing without painting solid black rectangles.
 * **In-Overlay Stealth Cropper**: Screen region cropping is performed inside the protected overlay HUD rather than via a desktop-covering window, preventing screen sharing freezes and visible crop rectangles.
 * **Taskbar Stealth**: Win32 owned-window hierarchy (`parent: getHiddenOwner()`) prevents Ninja AI from ever appearing in the Windows running applications taskbar, while a resident System Tray icon provides hover discovery and window management.
 * **API Rate-Limit (429) Resilience**: Automatic exponential jittered backoff respecting `retry-after` headers while preserving turn history.
@@ -166,8 +166,9 @@ All global shortcuts can be viewed and interactively rebound in **Dashboard → 
 # 1. Clone or navigate to the repository on D: drive
 cd "D:\Ninja AI"
 
-# 2. Configure environment variables for D: drive storage
+# 2. Configure environment variables for D: drive storage & optional .env API key
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-d-drive.ps1
+Copy-Item .env.example .env   # Optional: set GROQ_API_KEY so Ninja AI never loses your key
 
 # 3. Install Node.js dependencies
 npm.cmd install
@@ -187,13 +188,13 @@ npm.cmd start
 Ninja AI includes a comprehensive 5-layer test suite covering unit tests, edge cases, audio DSP, stress testing, and sandboxed Electron window mounting:
 
 ```powershell
-# Run all 72 Vitest unit, prompt builder, rate-limit, and edge-case tests (10 test files)
+# Run all 77 Vitest unit, prompt builder, rate-limit, env, and edge-case tests (10 test files)
 npm.cmd test
 
 # Run the 23-point defensive penetration, ReDoS, and state mutation stress suite
 npm.cmd run test:stress
 
-# Run all 12 Python audio normalization, resampling, and VAD tests
+# Run all 14 Python audio normalization, resampling, env, and VAD tests
 npm.cmd run test:python
 
 # Run Electron sandboxed window route smoke tests
@@ -201,10 +202,6 @@ npm.cmd run test:smoke
 
 # Run strict TypeScript compilation check (0 errors required)
 npm.cmd run typecheck
-
-# Compile production Vite renderer bundle and Electron main/preload binaries
-npm.cmd run build
-```
 
 # Compile production Vite renderer bundle and Electron main/preload binaries
 npm.cmd run build
@@ -243,12 +240,14 @@ D:\Ninja AI
 │   │   ├── components/         # OverlayApp, DashboardApp, SnipOverlayApp, MarkdownView
 │   │   └── store/              # Zustand app state and IPC subscription
 │   └── shared/                 # Shared TypeScript Logic
-│       ├── __tests__/          # Vitest test suites (52 tests across 9 files)
+│       ├── __tests__/          # Vitest test suites (77 tests across 10 files)
+│       ├── env.ts              # Dependency-free .env parser & key upserter
 │       ├── ollama.ts           # Groq Cloud & local Ollama streaming client
 │       ├── promptBuilder.ts    # Multimodal image and transcript prompt assembler
 │       ├── diagnostics.ts      # Multi-vendor secret token redactor
 │       ├── storage.ts          # State mutations and document storage
 │       └── types.ts            # Core data types and IPC contracts
+├── .env.example                # Template for local GROQ_API_KEY configuration
 ├── index.html                  # Sandboxed HTML entry with hardened CSP
 ├── package.json                # Scripts and dependencies
 └── README.md                   # Complete architectural and operational documentation
